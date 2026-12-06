@@ -6,13 +6,14 @@ const vm = require('node:vm');
 
 const componentPath = path.join(__dirname, '../miniprogram/custom-tab-bar/index.js');
 const HOME = 'pages/index/index';
+const TIMER = 'pages/timer/timer';
 const RECORDS = 'pages/practices/practices';
 const TEAM = 'pages/team/team';
 const ME = 'pages/me/me';
 const SETTINGS = 'pages/practiceSettings/practiceSettings';
-const TAB_ROUTES = [HOME, RECORDS, TEAM, ME];
-const HIDDEN_NAMES = ['首页', '团队', '我'];
-const VISIBLE_NAMES = ['首页', '记录', '团队', '我'];
+const TAB_ROUTES = [HOME, TIMER, RECORDS, TEAM, ME];
+const HIDDEN_NAMES = ['首页', '计时', '团队', '我'];
+const VISIBLE_NAMES = ['首页', '计时', '记录', '团队', '我'];
 const plain = value => JSON.parse(JSON.stringify(value));
 const tap = pagePath => ({ currentTarget: { dataset: { pagePath } } });
 
@@ -203,12 +204,12 @@ test('hiding records updates cached bars before the first switch and never shows
     current = h.succeed(); h.flushAll();
     assert.equal(source.data.selectedPath, sourceRoute, 'callbacks do not rebind the old bar');
     assert.equal(current.data.selectedPath, route);
-    assert.deepEqual(viewNames(current), HIDDEN_NAMES, 'the first click already has three tabs');
+    assert.deepEqual(viewNames(current), HIDDEN_NAMES, 'the first click already has four tabs');
   }
   for (const bar of tabs.values()) {
     const frames = bar.frames.slice(frameStarts.get(bar));
     assert.ok(frames.length);
-    assert.ok(frames.every(frame => frame.tabs.length === 3), 'no stale records entry returns');
+    assert.ok(frames.every(frame => frame.tabs.length === 4), 'no stale records entry returns');
   }
   assert.equal(h.requests.length, 3);
 });
@@ -218,7 +219,7 @@ test('a new instance reads changed preferences after the same definition was alr
   h.setVisible(false); h.app.refreshTabBars();
   h.setRoute(TEAM);
   const team = h.createBar(TEAM); h.attach(team); h.flushView(team);
-  assert.deepEqual(team.frames.map(frame => frame.tabs.length), [0, 3]);
+  assert.deepEqual(team.frames.map(frame => frame.tabs.length), [0, 4]);
   assert.equal(team.view.selectedPath, TEAM);
   h.setVisible(true); h.app.refreshTabBars(); h.flushAll();
   assert.deepEqual(viewNames(h.bar), VISIBLE_NAMES);
@@ -247,26 +248,14 @@ test('a bar binds to its own page below settings instead of adopting the top rou
   assert.equal(h.requests.length, 0);
 });
 
-test('a regular timer above home cannot claim its bar or trigger delayed tab gestures', () => {
-  const timerRoute = 'pages/timer/timer';
-  const h = harness({ visible: true });
+test('timer is a selectable tab even when records are hidden', () => {
+  const h = harness({ visible: false });
   h.attach();
-  const timer = h.pushPage(timerRoute);
-  timer.exposeBar = false;
-  h.bar.refresh(timer);
-  h.setVisible(false);
-  h.app.refreshTabBars();
-  h.bar.onTabTap(tap(TEAM));
-  assert.equal(h.bar.data.selectedPath, HOME);
-  assert.deepEqual(names(h.bar), HIDDEN_NAMES);
-  assert.equal(h.requests.length, 0, 'the hidden home bar cannot navigate over the timer');
-
-  h.setRoute(HOME);
-  h.show();
-  h.bar.onTabTap(tap(timerRoute));
-  assert.equal(h.requests.length, 0, 'a stale timer tab target is no longer accepted');
-  h.bar.onTabTap(tap(TEAM));
-  assert.equal(h.requests.at(-1).url, `/${TEAM}`, 'home navigation works after returning');
+  h.bar.onTabTap(tap(TIMER));
+  assert.equal(h.requests.at(-1).url, `/${TIMER}`);
+  const timer = h.succeed();
+  assert.equal(timer.data.selectedPath, TIMER);
+  assert.deepEqual(names(timer), HIDDEN_NAMES);
 });
 
 test('a top tab can be captured before getTabBar becomes available', () => {
@@ -491,7 +480,7 @@ test('navigation failure preserves selection and success does not rebind the old
   const me = h.succeed(); h.flushAll();
   assert.equal(me.data.selectedPath, ME);
   assert.equal(h.bar.data.selectedPath, HOME);
-  assert.equal(h.bar.data.tabs.length, 4);
+  assert.equal(h.bar.data.tabs.length, 5);
   h.bar.onTabTap(tap(TEAM));
   assert.equal(h.requests.length, 2, 'late taps from the previous page are ignored');
 });

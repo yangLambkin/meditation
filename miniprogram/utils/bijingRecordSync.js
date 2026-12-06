@@ -74,6 +74,9 @@ function tasksFor(account) {
       const completedRevision = Number.isSafeInteger(task.completedRevision) && task.completedRevision >= 0
         ? Math.min(task.completedRevision, revision) : 0;
       const restored = { date, revision, completedRevision, recordIds, deletionIds };
+      if (Number.isSafeInteger(task.dismissedRevision) && task.dismissedRevision >= 0 && task.dismissedRevision <= revision) {
+        restored.dismissedRevision = task.dismissedRevision;
+      }
       if (validRecordId(task.recordId)) restored.recordId = task.recordId;
       if (deletionId) restored.deletionId = deletionId;
       // 进程内任务由 inFlight 维护；磁盘上的 syncing 表示上次运行被中断。
@@ -114,6 +117,16 @@ function getTasks(account = currentAccount()) {
 function getDayState(date, account = currentAccount()) {
   if (!validDate(date) || typeof account !== 'string' || !account) return null;
   return copy(tasksFor(account)[date]);
+}
+
+function dismissSyncedNotice(date, { account, revision } = {}) {
+  if (!validDate(date) || typeof account !== 'string' || !account || account !== currentAccount() ||
+      !Number.isSafeInteger(revision)) return false;
+  const task = tasksFor(account)[date];
+  if (!task || task.status !== 'synced' || task.revision !== revision) return false;
+  task.dismissedRevision = task.revision;
+  save(account, date);
+  return true;
 }
 
 function failure(error, task) {
@@ -289,4 +302,4 @@ function subscribe(listener) {
   return () => listeners.delete(listener);
 }
 
-module.exports = { acceptSavedRecord, acceptDeletedRecord, subscribe, getTasks, getDayState, retryDate, resumePending };
+module.exports = { acceptSavedRecord, acceptDeletedRecord, subscribe, getTasks, getDayState, dismissSyncedNotice, retryDate, resumePending };

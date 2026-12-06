@@ -1068,4 +1068,8 @@
 .record-bijing-retry { flex-shrink: 0; margin: 0; padding: 4rpx 12rpx; border-radius: 8rpx; background: #f7f1e5; color: #9b8059; font-size: 21rpx; line-height: 1.6; }
 .record-bijing-retry::after { border: none; }
 .checkin-deletion-sync { margin: 16rpx 0; padding: 18rpx 20rpx; border-radius: 12rpx; background: #faf7f0; }
+.checkin-deletion-sync-heading { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; }
+.checkin-deletion-sync-close { display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 88rpx; height: 88rpx; margin: -14rpx -14rpx -14rpx 0; padding: 0; border-radius: 12rpx; background: transparent; color: #9b8059; font-size: 36rpx; font-weight: 400; line-height: 1; }
+.checkin-deletion-sync-close::after { border: none; }
+.checkin-deletion-sync-close.checkin-record-active { background: #f0e9da; }
 .checkin-deletion-sync .record-bijing-sync { margin-top: 8rpx; }

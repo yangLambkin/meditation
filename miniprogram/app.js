@@ -3,7 +3,7 @@ const checkinManager = require('./utils/checkin.js');
 
 App({
   onLaunch: function () {
-    this.getTimerModule().onLaunch();
+    this._timerForeground = true;
     if (!wx.cloud) {
       console.error("请使用 2.2.3 或以上的基础库以使用云能力");
       return;
@@ -28,7 +28,8 @@ App({
   },
 
   onShow() {
-    this.getTimerModule().onShow();
+    this._timerForeground = true;
+    if (this._countdownSession) this._countdownSession.appShow();
     try { this.refreshTabBars(); }
     catch (error) { console.warn('底部导航刷新失败:', error && error.message); }
     // 页面负责铃声；应用生命周期只处理计时状态与记录同步。
@@ -47,17 +48,23 @@ App({
     return Promise.all([refresh, upload]);
   },
 
-  onHide(options = {}) {
-    this.getTimerModule().onHide(options);
+  onHide() {
+    this._timerForeground = false;
+    if (this._countdownSession) this._countdownSession.appHide();
     this._syncAlertVisible = false;
     this.clearSyncAlert();
   },
 
-  getTimerModule() {
-    if (!this._timerModule) {
-      this._timerModule = require('./modules/timer/index').createTimerModule({ api: wx, host: this });
+  getCountdownSession() {
+    if (!this._countdownSession) {
+      const { createCountdownSessionController } = require('./modules/timer-v307/countdownSession');
+      this._countdownSession = createCountdownSessionController({
+        api: wx,
+        recordCheckin: (...args) => checkinManager.recordCheckin(...args)
+      });
+      if (this._timerForeground === false) this._countdownSession.appHide();
     }
-    return this._timerModule;
+    return this._countdownSession;
   },
 
   syncAlertIdentity() {
@@ -69,7 +76,7 @@ App({
       if (typeof bar.setMeAlert === 'function') bar.setMeAlert(visible);
     });
     const action = visible ? wx.showTabBarRedDot : wx.hideTabBarRedDot;
-    if (typeof action === 'function') action.call(wx, { index: 3, fail() {} });
+    if (typeof action === 'function') action.call(wx, { index: 4, fail() {} });
   },
   registerTabBar(bar) {
     if (!this._tabBars) this._tabBars = new Set();
@@ -80,7 +87,7 @@ App({
   },
   forEachTabBar(callback) {
     // Cached tab pages can be absent from the navigation stack. Update their
-    // own bars now so the next switch cannot reveal an older three/four layout.
+    // own bars now so the next switch cannot reveal an older four/five layout.
     const bars = new Set(this._tabBars || []);
     const pages = typeof getCurrentPages === 'function' ? getCurrentPages() : [];
     pages.forEach(page => {

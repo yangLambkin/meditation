@@ -15,8 +15,8 @@ function createHome() {
     Page(value) { definition = value; },
     require() { return { DEFAULT_QUOTE: '', methods: {}, data: {} }; },
     wx: {
-      navigateTo(options) { calls.navigation.push(options); },
-      switchTab() { assert.fail('timer is a regular page and cannot be opened with switchTab'); },
+      navigateTo() { assert.fail('timer is a tab and must be opened with switchTab'); },
+      switchTab(options) { calls.navigation.push(options); },
       showToast(options) { calls.toast.push(JSON.parse(JSON.stringify(options))); }
     }
   }, { filename: HOME_PATH });
@@ -27,7 +27,7 @@ function createHome() {
   return { page, calls };
 }
 
-test('home opens the timer as a regular page while identity refresh is still pending', () => {
+test('home opens the timer tab while identity refresh is still pending', () => {
   const h = createHome();
   h.page.startMeditation();
   assert.equal(h.calls.identity, 1);
@@ -38,10 +38,10 @@ test('home opens the timer as a regular page while identity refresh is still pen
 
   const app = JSON.parse(fs.readFileSync(path.join(__dirname, '../miniprogram/app.json'), 'utf8'));
   assert.ok(app.pages.includes(TIMER_ROUTE.slice(1)));
-  assert.ok(!app.tabBar.list.some(tab => tab.pagePath === TIMER_ROUTE.slice(1)));
+  assert.ok(app.tabBar.list.some(tab => tab.pagePath === TIMER_ROUTE.slice(1)));
 });
 
-test('repeated start taps produce one timer page until navigation completes', () => {
+test('repeated start taps produce one timer tab request until navigation completes', () => {
   const h = createHome();
   h.page.startMeditation();
   h.page.startMeditation();
@@ -56,7 +56,7 @@ test('repeated start taps produce one timer page until navigation completes', ()
 test('failed timer navigation explains the failure and allows a retry', () => {
   const h = createHome();
   h.page.startMeditation();
-  h.calls.navigation[0].fail({ errMsg: 'navigateTo:fail' });
+  h.calls.navigation[0].fail({ errMsg: 'switchTab:fail' });
   h.calls.navigation[0].complete();
   assert.deepEqual(h.calls.toast, [{ title: '计时页打开失败，请重试', icon: 'none' }]);
   h.page.startMeditation();

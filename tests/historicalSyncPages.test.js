@@ -19,7 +19,7 @@ const deletedTask = (date = OLD) => ({ ...failedTask(date), deletionId: `deleted
 function harness(kind, { account = 'oz-user', member = false, retry, dayRecords, resume } = {}) {
   let definition;
   const tasks = new Map(), listeners = new Set();
-  const calls = { updates: [], reads: 0, stateReads: [], retry: [], resume: [], cloud: [], toast: [], navigation: [], deleted: [] };
+  const calls = { updates: [], reads: 0, stateReads: [], retry: [], dismiss: [], resume: [], cloud: [], toast: [], navigation: [], deleted: [] };
   const records = dayRecords || [
     { _id: 'cloud-old', date: OLD, timestamp: Date.parse(`${OLD}T08:00:00+08:00`), duration: 30, emotion: [], experience: [], backfillRequestId: 'grant-1' },
     { localId: 'local-old', date: OLD, timestamp: Date.parse(`${OLD}T10:00:00+08:00`), duration: 20, emotion: [], experience: [], syncVersion: 1, syncStatus: 'failed', syncError: '普通上传失败' },
@@ -39,6 +39,13 @@ function harness(kind, { account = 'oz-user', member = false, retry, dayRecords,
       return [...tasks.entries()].filter(([key]) => key.startsWith(`${owner}:`)).map(([, task]) => plain(task));
     },
     getDayState(date, owner = account) { calls.stateReads.push({ date, owner }); return tasks.get(`${owner}:${date}`) || null; },
+    dismissSyncedNotice(date, options) {
+      calls.dismiss.push({ date, ...plain(options) });
+      const task = tasks.get(`${options.account}:${date}`);
+      if (!task) return false;
+      publish({ ...task, dismissedRevision: options.revision }, options.account);
+      return true;
+    },
     async retryDate(date) {
       const owner = account;
       calls.retry.push({ date, owner });
@@ -122,6 +129,68 @@ function harness(kind, { account = 'oz-user', member = false, retry, dayRecords,
   return { page, calls, tasks, listeners, publish, setAccount(value) { account = value; },
     shown: () => kind === 'index' ? page.data.checkinRecords : page.data.monthDays.flatMap(day => day.records) };
 }
+
+test('home: closing a synced banner keeps records and sync state, survives re-entry, and allows a new revision to appear', async () => {
+  const { page, calls, publish, tasks, shown } = harness('index');
+  const completed = { ...deletedTask(), ...syncedTask() };
+  const otherDate = '2026-10-03';
+  publish(completed);
+  publish({ ...deletedTask(otherDate), ...syncedTask(otherDate) });
+  await page.onShow();
+  const recordsBefore = plain(shown());
+  const dismiss = revision => page.dismissBijingSyncNotice({ currentTarget: { dataset: { date: OLD, revision } } });
+
+  dismiss('1');
+  assert.deepEqual(plain(page.data.bijingDeletionTasks).map(task => task.date), [otherDate]);
+  assert.equal(tasks.get(`oz-user:${OLD}`).status, 'synced');
+  assert.deepEqual(plain(shown()), recordsBefore);
+  assert.equal(calls.deleted.length, 0);
+  assert.equal(calls.retry.length, 0);
+  assert.equal(calls.cloud.length, 0);
+  page.onHide(); await page.onShow();
+  assert.deepEqual(plain(page.data.bijingDeletionTasks).map(task => task.date), [otherDate]);
+
+  publish({ ...completed, dismissedRevision: 1, revision: 2, status: 'syncing' });
+  assert.ok(page.data.bijingDeletionTasks.some(task => task.date === OLD && task.status === 'syncing'));
+  publish({ ...completed, dismissedRevision: 1, revision: 2, completedRevision: 2 });
+  assert.ok(page.data.bijingDeletionTasks.some(task => task.date === OLD && task.status === 'synced'));
+  dismiss(1);
+  assert.equal(calls.dismiss.length, 1, 'a stale close event cannot hide the new result');
+  dismiss(2);
+  assert.deepEqual(plain(page.data.bijingDeletionTasks).map(task => task.date), [otherDate]);
+  assert.deepEqual(calls.dismiss, [
+    { date: OLD, account: 'oz-user', revision: 1 },
+    { date: OLD, account: 'oz-user', revision: 2 }
+  ]);
+});
+
+test('home: unfinished sync banners remain visible and cannot be closed', async () => {
+  const { page, calls, publish } = harness('index');
+  await page.onShow();
+  for (const status of ['pending', 'syncing', 'failed', 'unbound', 'deferred']) {
+    publish({ ...deletedTask(), status, dismissedRevision: 1 });
+    page.dismissBijingSyncNotice({ currentTarget: { dataset: { date: OLD, revision: 1 } } });
+    assert.equal(page.data.bijingDeletionTasks.length, 1);
+    assert.equal(page.data.bijingDeletionTasks[0].status, status);
+  }
+  assert.equal(calls.dismiss.length, 0);
+});
+
+test('home: closing sync notices respects hidden pages and account changes', async () => {
+  const { page, calls, publish, setAccount } = harness('index');
+  const completed = { ...deletedTask(), ...syncedTask() };
+  const dismiss = () => page.dismissBijingSyncNotice({ currentTarget: { dataset: { date: OLD, revision: 1 } } });
+  publish(completed); publish(completed, 'oz-other'); await page.onShow();
+  page.onHide(); dismiss();
+  assert.equal(calls.dismiss.length, 0);
+  await page.onShow(); setAccount('oz-other'); dismiss();
+  assert.equal(calls.dismiss.length, 0);
+  await page.onShow(); dismiss();
+  assert.equal(page.data.bijingDeletionTasks.length, 0);
+  page.onHide(); setAccount('oz-user'); await page.onShow();
+  assert.equal(page.data.bijingDeletionTasks.length, 1, 'the other account’s dismissal does not hide this account’s notice');
+  assert.deepEqual(calls.dismiss, [{ date: OLD, account: 'oz-other', revision: 1 }]);
+});
 
 for (const kind of ['index', 'checkinHistory']) {
   test(`${kind}: historical cloud records show independent bijing states, while today and local uploads stay separate`, async () => {

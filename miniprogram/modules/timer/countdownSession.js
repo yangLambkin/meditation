@@ -1,4 +1,5 @@
 const { isExplicitTimerExit } = require('./interruption');
+const { END_CUE_KEY, createPendingEndCue } = require('./endCue');
 
 const SCHEMA_VERSION = 2;
 const MAX_SECONDS = 24 * 60 * 60;
@@ -252,6 +253,9 @@ function createCountdownSessionController({
     state.interrupted = false;
     state.elapsedTime = finalSeconds;
     pendingCompletion = completion;
+    // Persist the audible reminder before Page callbacks, even with no attached Page
+    // or no record for a sub-minute session. Saving the record must not acknowledge it.
+    if (!silent && !cancelled) write(END_CUE_KEY, createPendingEndCue(state.sessionId, now()));
     persist(); // Includes a recovery copy of the draft before separate-key writes.
     if (completion) write('timerPendingCompletion', completion);
     clearTimers();
@@ -369,6 +373,7 @@ function createCountdownSessionController({
     state = { sessionId, totalTime, startTimestamp, pauseTimestamp: 0, totalPausedTime: 0,
       elapsedTime: 0, status: 'running', terminalReason: null, interrupted: audioInterrupted };
     completionNotice = '';
+    write(END_CUE_KEY, null);
     write('timerCompletionNotice', '');
     lastTickAt = now();
     recoveryAttempts = 0;

@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const pagePath = path.join(__dirname, '../miniprogram/modules/timer/definition.js');
 
-function createPage({ platform, readFails = false, deferRead = false, deferWrite = false } = {}) {
+function createPage({ platform, readFails = false, deferRead = false, deferWrite = false, readThrows = 0, writeThrows = 0 } = {}) {
   let definition;
   let now = Date.parse('2026-09-18T08:00:00+08:00');
   let timerId = 0;
@@ -14,7 +14,7 @@ function createPage({ platform, readFails = false, deferRead = false, deferWrite
   let activeWrites = 0;
   const timers = new Map();
   const storage = new Map();
-  const listeners = { show: new Set(), hide: new Set() };
+  const listeners = { show: new Set(), hide: new Set(), audioBegin: new Set(), audioEnd: new Set() };
   const calls = { reads: [], writes: [], keepScreenOn: [], maxActiveWrites: 0 };
   const addTimer = (callback, delay, interval = false) => {
     const id = ++timerId;
@@ -30,13 +30,25 @@ function createPage({ platform, readFails = false, deferRead = false, deferWrite
     onAppHide: callback => listeners.hide.add(callback),
     offAppShow: callback => listeners.show.delete(callback),
     offAppHide: callback => listeners.hide.delete(callback),
+    onAudioInterruptionBegin: callback => listeners.audioBegin.add(callback),
+    onAudioInterruptionEnd: callback => listeners.audioEnd.add(callback),
+    offAudioInterruptionBegin: callback => listeners.audioBegin.delete(callback),
+    offAudioInterruptionEnd: callback => listeners.audioEnd.delete(callback),
     getScreenBrightness(options) {
       calls.reads.push(options);
+      if (readThrows > 0) {
+        readThrows--;
+        throw new Error('getScreenBrightness unavailable');
+      }
       if (deferRead) return;
       if (readFails) options.fail?.({ errMsg: 'getScreenBrightness:fail' });
       else options.success?.({ value: currentBrightness });
     },
     setScreenBrightness(options) {
+      if (writeThrows > 0) {
+        writeThrows--;
+        throw new Error('setScreenBrightness unavailable');
+      }
       calls.writes.push({ options, finished: false });
       activeWrites++;
       calls.maxActiveWrites = Math.max(calls.maxActiveWrites, activeWrites);
@@ -144,15 +156,17 @@ function createPage({ platform, readFails = false, deferRead = false, deferWrite
     page, calls, listeners, advance, flush, finishWrite,
     values: () => calls.writes.map(write => write.options.value),
     setBrightness: value => { currentBrightness = value; },
-    emit: type => {
-      if (type === 'hide') countdown.appHide({ reason: 0 }); else countdown.appShow();
-      for (const callback of [...listeners[type]]) callback(type === 'hide' ? { reason: 0 } : {});
+    throwWrites: count => { writeThrows = count; },
+    emit: (type, options = type === 'hide' ? { reason: 0 } : {}) => {
+      if (type === 'hide') countdown.appHide(options);
+      else if (type === 'show') countdown.appShow();
+      for (const callback of [...listeners[type]]) callback(options);
     }
   };
 }
 
 test('visiting the timer and leaving without dimming never writes brightness', async () => {
-  for (const elapsed of [null, 0, 59999]) {
+  for (const elapsed of [null, 0, 9999]) {
     const harness = createPage();
     const { page, advance, emit, flush, values } = harness;
     if (elapsed !== null) page.startTimer();
@@ -166,23 +180,23 @@ test('visiting the timer and leaving without dimming never writes brightness', a
   }
 });
 
-test('pausing and stopping before one minute cancel dimming without writing brightness', async () => {
+test('pausing and stopping before ten seconds cancel dimming without writing brightness', async () => {
   for (const action of ['pauseTimer', 'stopTimer']) {
     const { page, advance, values } = createPage();
     page.startTimer();
-    await advance(59999);
+    await advance(9999);
     page[action]();
-    await advance(60001);
+    await advance(10001);
     page.onHide();
     assert.deepEqual(values(), [], action);
   }
 });
 
-test('60 seconds in the foreground dims and each exit restores the brightness captured just before dimming once', async () => {
+test('10 seconds in the foreground dims and each exit restores the brightness captured just before dimming once', async () => {
   for (const action of ['pauseTimer', 'stopTimer', 'onHide', 'appHide']) {
     const { page, calls, advance, setBrightness, emit, flush, values } = createPage();
     page.startTimer();
-    await advance(59999);
+    await advance(9999);
     assert.deepEqual(values(), []);
     setBrightness(0.73);
     await advance(1);
@@ -201,7 +215,7 @@ test('60 seconds in the foreground dims and each exit restores the brightness ca
 test('Android returns brightness control to the system after dimming', async () => {
   const { page, advance, emit, flush, values } = createPage({ platform: 'android' });
   page.startTimer();
-  await advance(60000);
+  await advance(10000);
   page.onHide();
   emit('hide');
   page.onUnload();
@@ -213,7 +227,7 @@ test('iOS restores the captured brightness after dimming', async () => {
   const { page, advance, setBrightness, flush, values } = createPage({ platform: 'ios' });
   page.startTimer();
   setBrightness(0.62);
-  await advance(60000);
+  await advance(10000);
   page.stopTimer();
   await flush();
   assert.deepEqual(values(), [0.01, 0.62]);
@@ -222,7 +236,7 @@ test('iOS restores the captured brightness after dimming', async () => {
 test('a brightness read failure never dims or restores a fabricated default value', async () => {
   const { page, calls, advance, emit, flush, values } = createPage({ readFails: true });
   page.startTimer();
-  await advance(60000);
+  await advance(10000);
   assert.ok(calls.reads.length > 0);
   page.pauseTimer();
   page.onHide();
@@ -236,7 +250,7 @@ test('a brightness read completing after leaving or pausing cannot dim the scree
   for (const action of ['onHide', 'pauseTimer', 'appHide']) {
     const { page, calls, advance, emit, flush, values } = createPage({ deferRead: true });
     page.startTimer();
-    await advance(60000);
+    await advance(10000);
     assert.equal(calls.reads.length, 1);
     if (action === 'appHide') emit('hide');
     else page[action]();
@@ -249,7 +263,7 @@ test('a brightness read completing after leaving or pausing cannot dim the scree
 test('global AppShow after switching tabs cannot enable keep-awake or dim a hidden page', async () => {
   const { page, calls, advance, emit, values } = createPage();
   page.startTimer();
-  await advance(30000);
+  await advance(3000);
   page.onHide();
   const writesBeforeAppShow = calls.keepScreenOn.length;
   emit('hide');
@@ -269,14 +283,14 @@ test('unloading unregisters both app lifecycle listeners', async () => {
   const before = calls.keepScreenOn.length;
   emit('show');
   emit('hide');
-  await advance(60000);
+  await advance(10000);
   assert.equal(calls.keepScreenOn.length, before);
 });
 
 test('leaving while the dim write is pending waits for it then restores once without concurrent writes', async () => {
   const { page, calls, advance, emit, finishWrite, flush, values } = createPage({ deferWrite: true });
   page.startTimer();
-  await advance(60000);
+  await advance(10000);
   assert.deepEqual(values(), [0.01]);
   page.onHide();
   emit('hide');
@@ -292,10 +306,10 @@ test('leaving while the dim write is pending waits for it then restores once wit
   assert.deepEqual(values(), [0.01, 0.25]);
 });
 
-test('returning to a running timer starts a fresh foreground minute before dimming again', async () => {
+test('returning to a running timer starts a fresh foreground ten seconds before dimming again', async () => {
   const { page, calls, advance, setBrightness, emit, flush, values } = createPage();
   page.startTimer();
-  await advance(60000);
+  await advance(10000);
   page.onHide();
   await flush();
   assert.deepEqual(values(), [0.01, 0.25]);
@@ -305,11 +319,124 @@ test('returning to a running timer starts a fresh foreground minute before dimmi
   setBrightness(0.81);
   page.onShow();
   assert.equal(calls.keepScreenOn.at(-1), true);
-  await advance(59999);
+  await advance(9999);
   assert.deepEqual(values(), [0.01, 0.25]);
   await advance(1);
   assert.deepEqual(values(), [0.01, 0.25, 0.01]);
   page.onHide();
   await flush();
   assert.deepEqual(values(), [0.01, 0.25, 0.01, 0.81]);
+});
+
+test('both countdown and countup dim after ten seconds, including after manual resume', async () => {
+  for (const isCountdown of [true, false]) {
+    const { page, advance, values } = createPage();
+    page.setData({ isCountdown });
+    page.startTimer();
+    await advance(9999);
+    assert.deepEqual(values(), []);
+    await advance(1);
+    assert.deepEqual(values(), [0.01]);
+    page.pauseTimer();
+    assert.deepEqual(values(), [0.01, 0.25]);
+    await advance(20000);
+    page.startTimer();
+    await advance(9999);
+    assert.deepEqual(values(), [0.01, 0.25]);
+    await advance(1);
+    assert.deepEqual(values(), [0.01, 0.25, 0.01]);
+    page.stopTimer();
+    assert.deepEqual(values(), [0.01, 0.25, 0.01, 0.25]);
+  }
+});
+
+test('a one-minute countdown dims before completion and restores on completion', async () => {
+  const { page, advance, values } = createPage();
+  page.setData({ totalTime: 60, remainingTime: 60, duration: 1 });
+  page.startTimer();
+  await advance(10000);
+  assert.deepEqual(values(), [0.01]);
+  assert.equal(page.data.isRunning, true);
+  await advance(50000);
+  assert.equal(page.data.isRunning, false);
+  assert.deepEqual(values(), [0.01, 0.25]);
+});
+
+test('returning from a passive app interruption dims after a fresh ten seconds', async () => {
+  for (const isCountdown of [true, false]) {
+    const { page, advance, values, emit } = createPage();
+    page.setData({ isCountdown });
+    page.startTimer();
+    await advance(10000);
+    emit('hide', { reason: 2 });
+    page.onHide();
+    assert.deepEqual(values(), [0.01, 0.25]);
+    await advance(20000);
+    emit('show');
+    page.onShow();
+    await advance(9999);
+    assert.deepEqual(values(), [0.01, 0.25]);
+    await advance(1);
+    assert.deepEqual(values(), [0.01, 0.25, 0.01]);
+  }
+});
+
+test('an audio-only interruption restores keep-awake and schedules dimming after ten seconds', async () => {
+  for (const isCountdown of [true, false]) {
+    const { page, calls, advance, values, emit } = createPage();
+    page.setData({ isCountdown });
+    page.startTimer();
+    await advance(10000);
+    emit('audioBegin');
+    assert.equal(calls.keepScreenOn.at(-1), false);
+    assert.deepEqual(values(), [0.01, 0.25]);
+    await advance(10000);
+    emit('audioEnd');
+    assert.equal(calls.keepScreenOn.at(-1), true);
+    await advance(9999);
+    assert.deepEqual(values(), [0.01, 0.25]);
+    await advance(1);
+    assert.deepEqual(values(), [0.01, 0.25, 0.01]);
+  }
+});
+
+test('audio interruption ending after pause or leaving cannot reactivate screen controls', async () => {
+  for (const action of ['pauseTimer', 'onHide', 'onUnload']) {
+    const { page, calls, advance, values, emit } = createPage();
+    page.startTimer();
+    await advance(10000);
+    emit('audioBegin');
+    page[action]();
+    emit('audioEnd');
+    await advance(10000);
+    assert.equal(calls.keepScreenOn.at(-1), false, action);
+    assert.deepEqual(values(), [0.01, 0.25], action);
+  }
+});
+
+test('a synchronous brightness read or dim error does not block dimming after resume', async () => {
+  for (const options of [{ readThrows: 1 }, { writeThrows: 1 }]) {
+    const { page, advance, values } = createPage(options);
+    page.startTimer();
+    await advance(10000);
+    assert.equal(page.data.isRunning, true);
+    assert.deepEqual(values(), []);
+    page.pauseTimer();
+    page.startTimer();
+    await advance(10000);
+    assert.deepEqual(values(), [0.01]);
+    page.stopTimer();
+    assert.deepEqual(values(), [0.01, 0.25]);
+  }
+});
+
+test('a synchronous restore error retains brightness ownership for the next exit', async () => {
+  const { page, advance, values, throwWrites } = createPage();
+  page.startTimer();
+  await advance(10000);
+  throwWrites(1);
+  page.pauseTimer();
+  assert.deepEqual(values(), [0.01]);
+  page.onHide();
+  assert.deepEqual(values(), [0.01, 0.25]);
 });

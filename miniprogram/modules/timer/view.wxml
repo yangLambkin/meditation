@@ -59,6 +59,10 @@
       </view>
 
     </view>
+    <view wx:if="{{!showCompletionDialog && !isRunning && !isPaused && (endCueStatus === 'failed' || endCueStatus === 'pending')}}" class="end-cue-notice">
+      <text>静坐已结束，结束音尚未播完</text>
+      <button class="end-cue-replay" bindtap="replayEndCue">重播结束音</button>
+    </view>
     <view class="mt-34 flex-col self-stretch group_2">
       <view class="flex-col section_3">
         <view class="flex-row justify-between items-center group_3">
@@ -208,6 +212,10 @@
     <view class="completion-content">
       <text class="completion-title">静坐结束</text>
       <text class="completion-summary">这一刻，已静坐 {{completionDuration}} 分钟</text>
+      <view class="completion-audio">
+        <text wx:if="{{endCueStatus === 'failed'}}" class="completion-audio-hint">结束音播放失败，可以重试</text>
+        <button class="end-cue-replay" bindtap="replayEndCue" disabled="{{endCueStatus === 'playing'}}">{{endCueStatus === 'playing' ? '结束音播放中' : '重播结束音'}}</button>
+      </view>
       <textarea class="completion-input" placeholder="此刻有什么感受？可以写下来，也可以留白。" value="{{completionText}}" bindinput="onCompletionInput" maxlength="2000" disabled="{{isSavingCompletion || isCompletionSaved}}" show-confirm-bar="{{false}}" />
       <text class="completion-hint">{{completionDailyFailed ? '记录已保存，可以重试查看日签，或直接完成' : isCompletionSaved ? '本次静坐已保存，可直接完成或查看日签' : '感受选填，完成后保存本次静坐与感受'}}</text>
       <button class="completion-confirm {{isSavingCompletion ? 'completion-confirm-disabled' : ''}}" bindtap="confirmCompletion" loading="{{isSavingCompletion && completionAction === 'stay'}}" disabled="{{isSavingCompletion}}">完成</button>

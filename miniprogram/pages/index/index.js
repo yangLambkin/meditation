@@ -300,6 +300,14 @@ Page({
     if (this._bijingPageVisible && generation === this._bijingPageGeneration && owner === this.getCheckinDisplayOptions().openid) this.refreshCheckinRecords();
   },
 
+  dismissBijingSyncNotice(event) {
+    const { date, revision } = event.currentTarget.dataset;
+    const owner = this._bijingPageAccount, taskRevision = Number(revision);
+    if (!this._bijingPageVisible || !owner || owner !== this.getCheckinDisplayOptions().openid ||
+        !this.data.bijingDeletionTasks.some(task => task.date === date && task.status === 'synced' && task.revision === taskRevision)) return;
+    if (bijingRecordSync.dismissSyncedNotice(date, { account: owner, revision: taskRevision })) this.updateCheckinGroups();
+  },
+
   openCheckinUploadPreview() {
     if (this.data.checkinRetrying || this.data.checkinSubmitting) return;
     this.refreshCheckinRecords();
@@ -436,7 +444,8 @@ Page({
     const earliest = homeCheckin.shiftCheckinDate(this._checkinDay, -2);
     const bijingDeletionTasks = owner && typeof bijingRecordSync.getTasks === 'function'
       ? bijingRecordSync.getTasks(owner).filter(task => task.deletionId && task.date < this._checkinDay &&
-        (task.date >= earliest || task.status !== 'synced')) : [];
+        (task.date >= earliest || task.status !== 'synced') &&
+        !(task.status === 'synced' && Number.isSafeInteger(task.dismissedRevision) && task.dismissedRevision === task.revision)) : [];
     this.setData({
       checkinRecords: groups.reduce((visible, group) => visible.concat(group.records), []),
       checkinGroups: groups,
@@ -1319,9 +1328,9 @@ Page({
     // 获取用户标识
     this.getUserOpenId();
     
-    // 计时作为普通页面打开，保留返回首页的路径。
+    // 计时是底部导航页面。
     this._openingTimer = true;
-    wx.navigateTo({
+    wx.switchTab({
       url: '/pages/timer/timer',
       fail: () => wx.showToast({ title: '计时页打开失败，请重试', icon: 'none' }),
       complete: () => { this._openingTimer = false; }

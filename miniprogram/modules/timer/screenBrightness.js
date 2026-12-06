@@ -18,6 +18,15 @@ function createScreenBrightnessController(api) {
   let changed = false;
   let originalBrightness;
 
+  // 原生接口也可能同步抛错，仍走同一失败处理释放 busy，保留下次重试能力。
+  function request(method, options) {
+    try {
+      api[method](options);
+    } catch (error) {
+      options.fail(error);
+    }
+  }
+
   function sync() {
     if (busy) return;
 
@@ -25,7 +34,7 @@ function createScreenBrightnessController(api) {
       if (changed) return;
       busy = true;
       const requestRevision = revision;
-      api.getScreenBrightness({
+      request('getScreenBrightness', {
         success: ({ value }) => {
           // 读取期间可能已暂停、切页或退出；旧回调不能再调暗屏幕。
           if (!wantsDim || requestRevision !== revision) {
@@ -44,7 +53,7 @@ function createScreenBrightnessController(api) {
           }
 
           originalBrightness = value;
-          api.setScreenBrightness({
+          request('setScreenBrightness', {
             value: DIM_BRIGHTNESS,
             success: () => {
               changed = true;
@@ -72,7 +81,7 @@ function createScreenBrightnessController(api) {
 
     if (!changed) return;
     busy = true;
-    api.setScreenBrightness({
+    request('setScreenBrightness', {
       // Android 的读取值可能不是实时自动亮度；-1 交还系统控制。
       value: platform === 'android' ? -1 : originalBrightness,
       success: () => {

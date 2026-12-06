@@ -6,11 +6,12 @@ const vm = require('node:vm');
 
 const ROOT = path.join(__dirname, '../miniprogram');
 const HOME = 'pages/index/index';
+const TIMER = 'pages/timer/timer';
 const RECORDS = 'pages/practices/practices';
 const TEAM = 'pages/team/team';
 const ME = 'pages/me/me';
 const SETTINGS = 'pages/practiceSettings/practiceSettings';
-const ALL_ROUTES = [HOME, RECORDS, TEAM, ME];
+const ALL_ROUTES = [HOME, TIMER, RECORDS, TEAM, ME];
 const plain = value => JSON.parse(JSON.stringify(value));
 const tap = pagePath => ({ currentTarget: { dataset: { pagePath } } });
 const hasTabs = patch => Object.hasOwn(patch, 'tabs');
@@ -227,7 +228,7 @@ test('settings immediately updates every cached bar before the first and later t
   h.warmTabs();
   let settings = h.openSettings();
   assert.deepEqual(h.stack.map(page => page.route), [ME, SETTINGS]);
-  assert.equal(h.pages.size, 4, 'three cached tab pages are absent from the settings stack');
+  assert.equal(h.pages.size, 5, 'four cached tab pages are absent from the settings stack');
 
   for (const visible of [false, true]) {
     h.clearObservations();
@@ -373,5 +374,5 @@ test('all reminder sources update background bars once per broadcast without rew
     }
   }
   assert.equal(h.nativeDots.at(-1).visible, true);
-  assert.equal(h.nativeDots.at(-1).index, 3, 'native reminder follows Me after removing the timer tab');
+  assert.equal(h.nativeDots.at(-1).index, 4, 'native reminder follows Me after restoring the timer tab');
 });

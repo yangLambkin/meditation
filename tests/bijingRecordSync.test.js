@@ -266,6 +266,92 @@ test('restart retains deletion-only revisions, interrupted work and completed-re
   await pending;
 });
 
+test('dismissing a synced notice persists across restart without removing the task or resyncing', async () => {
+  const h = harness();
+  const operation = h.confirmDeleted();
+  await flush();
+  h.synced(0, DATE, 0);
+  await operation;
+  const before = plain(h.api.getDayState(DATE)), events = [];
+  h.api.subscribe(event => events.push(plain(event)));
+  assert.equal(h.api.dismissSyncedNotice(DATE, { account: OWNER, revision: before.revision }), true);
+  assert.deepEqual(plain(h.api.getDayState(DATE)), { ...before, dismissedRevision: before.revision });
+  assert.deepEqual(events, [{ account: OWNER, date: DATE }]);
+  assert.equal(h.api.getTasks()[0].dismissedRevision, before.revision);
+  assert.equal(h.requests.length, 1);
+
+  const restarted = harness({ storage: h.storage });
+  assert.deepEqual(plain(restarted.api.getDayState(DATE)), { ...before, dismissedRevision: before.revision });
+  await restarted.api.resumePending();
+  await restarted.confirmDeleted();
+  assert.equal(restarted.requests.length, 0);
+});
+
+test('notice dismissal rejects another account, stale revisions and unfinished synchronization', async () => {
+  const h = harness(), events = [];
+  const operation = h.confirmDeleted();
+  const dismiss = revision => h.api.dismissSyncedNotice(DATE, { account: OWNER, revision });
+  assert.equal(dismiss(1), false, 'pending work cannot be dismissed');
+  await flush();
+  assert.equal(dismiss(1), false, 'in-flight work cannot be dismissed');
+  h.fail();
+  await operation;
+  assert.equal(dismiss(1), false, 'failed work cannot be dismissed');
+  const retry = h.api.retryDate(DATE);
+  await flush();
+  h.synced(1, DATE, 0);
+  await retry;
+  const before = plain(h.api.getDayState(DATE)), writes = h.writes.length;
+  h.api.subscribe(event => events.push(plain(event)));
+  for (const revision of [undefined, null, '1', 0, 2, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(dismiss(revision), false);
+  }
+  for (const account of [undefined, null, '', 12, 'oz-other']) {
+    assert.equal(h.api.dismissSyncedNotice(DATE, { account, revision: 1 }), false);
+  }
+  assert.equal(h.api.dismissSyncedNotice(DATE), false);
+  assert.equal(h.api.dismissSyncedNotice('2026-02-30', { account: OWNER, revision: 1 }), false);
+  assert.equal(h.api.dismissSyncedNotice('2026-10-02', { account: OWNER, revision: 1 }), false);
+  h.account('oz-other');
+  assert.equal(dismiss(1), false, 'a stale page cannot dismiss its former account notice');
+  assert.equal(h.api.dismissSyncedNotice(DATE, { account: 'oz-other', revision: 1 }), false);
+  assert.deepEqual(plain(h.api.getDayState(DATE, OWNER)), before);
+  assert.equal(h.writes.length, writes);
+  assert.deepEqual(events, []);
+});
+
+test('a new date revision remains visible after an earlier synced notice was dismissed', async () => {
+  const h = harness();
+  const first = h.confirmDeleted();
+  await flush();
+  h.synced(0, DATE, 0);
+  await first;
+  assert.equal(h.api.dismissSyncedNotice(DATE, { account: OWNER, revision: 1 }), true);
+  const second = h.confirm(saved('record-2'));
+  await flush();
+  h.synced(1, DATE, 30);
+  await second;
+  const task = h.api.getDayState(DATE);
+  assert.equal(task.status, 'synced');
+  assert.equal(task.revision, 2);
+  assert.equal(task.dismissedRevision, 1);
+  assert.notEqual(task.dismissedRevision, task.revision);
+  assert.equal(h.api.dismissSyncedNotice(DATE, { account: OWNER, revision: 1 }), false);
+  assert.equal(h.api.dismissSyncedNotice(DATE, { account: OWNER, revision: 2 }), true);
+  assert.equal(h.api.getDayState(DATE).dismissedRevision, 2);
+});
+
+test('restoring notices preserves only valid dismissed revisions', () => {
+  for (const dismissedRevision of [undefined, null, '1', -1, 1.5, 3, Number.MAX_SAFE_INTEGER + 1, 0, 1, 2]) {
+    const storage = new Map([[`bijing_record_sync_${OWNER}`, { version: 1, tasks: {
+      [DATE]: { date: DATE, recordId: 'record-1', recordIds: ['record-1'],
+        revision: 2, completedRevision: 2, status: 'synced', dismissedRevision }
+    } }]]);
+    const task = harness({ storage }).api.getDayState(DATE);
+    assert.equal(task.dismissedRevision, [0, 1, 2].includes(dismissedRevision) ? dismissedRevision : undefined);
+  }
+});
+
 test('legacy saved-only queue entries retain their exact syncRecordedDate request', async () => {
   const storage = new Map([[`bijing_record_sync_${OWNER}`, { version: 1, tasks: {
     [DATE]: { date: DATE, recordId: 'legacy-record', recordIds: ['legacy-record'],

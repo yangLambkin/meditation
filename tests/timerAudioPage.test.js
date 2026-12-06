@@ -146,7 +146,10 @@ function createPage({
   const controllerModule = { exports: {} };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../miniprogram/modules/timer/countdownSession.js'), 'utf8'), {
     module: controllerModule, Date: ClockDate, console,
-    require(request) { assert.equal(request, './interruption'); return require('../miniprogram/modules/timer/interruption'); },
+    require(request) {
+      assert.ok(['./interruption', './endCue'].includes(request));
+      return require('../miniprogram/modules/timer/' + request.slice(2));
+    },
     setInterval: (callback, delay) => addTimer(callback, delay, true),
     clearInterval: id => timers.delete(id)
   });
@@ -167,6 +170,7 @@ function createPage({
     clearInterval: id => timers.delete(id),
     require(request) {
       if (request === './interruption') return require('../miniprogram/modules/timer/interruption');
+      if (request === './endCue') return require('../miniprogram/modules/timer/endCue');
       if (request === '../../utils/checkin') return checkin;
       if (request === '../../utils/contentSec') return contentSec;
       if (request === '../../utils/dailyCardImage') return {
@@ -334,6 +338,7 @@ test('countdown completion replaces a still-playing 起坐 with 收坐 and never
   assert.deepEqual(plays(), [START_AUDIO, END_AUDIO]);
   assert.equal(toasts.at(-1).title, '不足1分钟，本次不会记录');
   players[0].emitEnded();
+  page.audioPlayer.emitEnded();
   advance(1000);
   assert.deepEqual(plays(), [START_AUDIO, END_AUDIO]);
 });
@@ -482,17 +487,19 @@ test('reset, mode changes, and duration changes cancel the cue without playing �
 });
 
 test('a new session interrupts 收坐 and waits its own five seconds before 起坐 starts from the beginning', () => {
-  const { page, players, plays, advance } = createPage();
+  const { page, plays, advance } = createPage();
   page.startTimer();
   advance(5000);
   page.stopTimer();
-  players[0].currentTime = 8;
+  const closingPlayer = page.audioPlayer;
+  closingPlayer.currentTime = 8;
   page.startTimer();
-  assert.equal(players[0].paused, true, 'the old closing cue must stop during the new wait');
+  assert.equal(closingPlayer.paused, true, 'the old closing cue must stop during the new wait');
   advance(4999);
   assert.deepEqual(plays(), [START_AUDIO, END_AUDIO]);
   advance(1);
-  assert.equal(players[0].currentTime, 0);
+  assert.notEqual(page.audioPlayer, closingPlayer);
+  assert.equal(page.audioPlayer.currentTime, 0);
   assert.deepEqual(plays(), [START_AUDIO, END_AUDIO, START_AUDIO]);
 });
 
@@ -511,20 +518,21 @@ test('resetting during the wait gives a new session a full five-second delay', (
 });
 
 test('the optional reflection dialog allows 收坐 to finish while the timer page is hidden', () => {
-  const { page, players, plays, navigations, advance } = createPage({ isCountdown: false });
+  const { page, plays, navigations, advance } = createPage({ isCountdown: false });
   page.startTimer();
   advance(60000);
   page.handleStop();
   page.onHide();
   assert.equal(navigations.length, 0);
   assert.equal(page.data.showCompletionDialog, true);
-  assert.equal(players[0].src, END_AUDIO);
-  assert.equal(players[0].paused, false);
-  players[0].emitEnded();
+  const closingPlayer = page.audioPlayer;
+  assert.equal(closingPlayer.src, END_AUDIO);
+  assert.equal(closingPlayer.paused, false);
+  closingPlayer.emitEnded();
   assert.deepEqual(plays(), [START_AUDIO, END_AUDIO]);
 });
 
-test('closing during 收坐 stops it in either lifecycle order and preserves the unsaved completion on return', () => {
+test('closing during 收坐 stops it and restores the unfinished sound and draft on return', () => {
   const completions = [
     { isCountdown: true, automatic: true },
     { isCountdown: true, automatic: false },
@@ -541,25 +549,28 @@ test('closing during 收坐 stops it in either lifecycle order and preserves the
       page.onCompletionInput({ detail: { value: '下次打开继续填写' } });
       const completion = { ...page.pendingCompletion };
       const beforeExit = plays();
-      assert.equal(players[0].src, END_AUDIO, scenario);
-      assert.equal(players[0].paused, false, scenario);
-      players[0].currentTime = 8;
+      const closingPlayer = page.audioPlayer;
+      const playerCountBeforeExit = players.length;
+      assert.equal(closingPlayer.src, END_AUDIO, scenario);
+      assert.equal(closingPlayer.paused, false, scenario);
+      closingPlayer.currentTime = 8;
 
       if (pageHidesFirst) page.onHide();
       emitApp('hide');
-      assert.equal(players[0].paused, true, `app hide must stop 收坐 immediately: ${scenario}`);
-      assert.equal(players[0].destroyed, true, `app hide must release the native cue context: ${scenario}`);
+      assert.equal(closingPlayer.paused, true, `app hide must stop 收坐 immediately: ${scenario}`);
+      assert.equal(closingPlayer.destroyed, true, `app hide must release the native cue context: ${scenario}`);
       assert.equal(page.audioPlayer, null, scenario);
       if (!pageHidesFirst) page.onHide();
-      players[0].emitEnded();
+      closingPlayer.emitEnded();
       advance(60000);
       emitApp('show');
       page.onShow();
       advance(6000);
 
-      assert.equal(players[0].paused, true, scenario);
-      assert.equal(players.length, 1, 'returning must not recreate the old cue player');
-      assert.deepEqual(plays(), beforeExit, 'returning or a queued audio callback must not restart audio');
+      assert.equal(closingPlayer.paused, true, scenario);
+      assert.equal(players.length, playerCountBeforeExit + 1, 'unfinished sound resumes on a fresh player');
+      assert.equal(page.audioPlayer.startTime, 8);
+      assert.deepEqual(plays(), [...beforeExit, END_AUDIO], 'only the unfinished sound resumes once');
       assert.equal(page.data.isRunning, false, scenario);
       assert.equal(page.data.showCompletionDialog, true, scenario);
       assert.equal(page.data.completionText, completion.text, scenario);
@@ -572,27 +583,29 @@ test('closing during 收坐 stops it in either lifecycle order and preserves the
 
 test('closing from the daily page stops 收坐 without saving twice and a new session still plays 起坐 after five seconds', async () => {
   for (const isCountdown of [true, false]) {
-    const { page, players, plays, records, storage, navigations, advance, emitApp } = createPage({ isCountdown });
+    const { page, plays, records, storage, navigations, advance, emitApp } = createPage({ isCountdown });
     page.startTimer();
     const sessionId = page.sessionId;
     advance(60000);
     page.handleStop();
     await page.confirmCompletionAndViewDaily();
     assert.deepEqual(navigations, ['/pages/daily/daily1']);
-    assert.equal(players[0].src, END_AUDIO);
-    assert.equal(players[0].paused, false, 'navigation within the app allows 收坐 to finish');
+    const closingPlayer = page.audioPlayer;
+    assert.equal(closingPlayer.src, END_AUDIO);
+    assert.equal(closingPlayer.paused, false, 'navigation within the app allows 收坐 to finish');
     assert.equal(records.length, 1);
     const beforeExit = plays();
 
     emitApp('hide');
-    assert.equal(players[0].paused, true, 'closing from another page must stop the retained timer player');
-    assert.equal(players[0].destroyed, true, 'closing from another page must also release the native cue context');
-    players[0].emitEnded();
+    assert.equal(closingPlayer.paused, true, 'closing from another page must stop the retained timer player');
+    assert.equal(closingPlayer.destroyed, true, 'closing from another page must also release the native cue context');
+    closingPlayer.emitEnded();
     advance(60000);
     emitApp('show');
     page.onShow();
     await page.confirmCompletion();
-    assert.deepEqual(plays(), beforeExit, 'returning must not replay the saved session cue');
+    const afterReturn = [...beforeExit, END_AUDIO];
+    assert.deepEqual(plays(), afterReturn, 'record saving does not acknowledge unfinished sound');
     assert.equal(records.length, 1);
     assert.equal(records[0][4], sessionId);
     assert.equal(storage.get('timerPendingCompletion'), null);
@@ -600,11 +613,11 @@ test('closing from the daily page stops 收坐 without saving twice and a new se
     page.startTimer();
     assert.notEqual(page.sessionId, sessionId);
     advance(4999);
-    assert.deepEqual(plays(), beforeExit);
-    assert.equal(page.audioPlayer, null, 'only the next cue needs a new native player');
+    assert.deepEqual(plays(), afterReturn);
+    assert.equal(page.audioPlayer.paused, true, 'new sitting stops the resumed old sound');
     advance(1);
-    assert.deepEqual(plays(), [...beforeExit, START_AUDIO]);
-    assert.notEqual(page.audioPlayer, players[0]);
+    assert.deepEqual(plays(), [...afterReturn, START_AUDIO]);
+    assert.notEqual(page.audioPlayer, closingPlayer);
     assert.equal(records.length, 1, 'starting another session must not resubmit the saved completion');
   }
 });
@@ -628,27 +641,29 @@ test('callbacks from the destroyed closing cue cannot interrupt the next opening
     assert.notEqual(openingPlayer, closingPlayer);
     assert.equal(closingPlayer.destroyed, true);
 
+    const playerCountBeforeEvent = players.length;
     closingPlayer[event]();
     assert.equal(page.currentSessionSound, 'start', 'old events must not clear the new cue state');
     assert.equal(openingPlayer.paused, false);
-    assert.equal(players.length, 2, 'old events must not create the guide player');
-    assert.deepEqual(plays(), [START_AUDIO, END_AUDIO, START_AUDIO]);
+    assert.equal(players.length, playerCountBeforeEvent, 'old events must not create the guide player');
+    assert.deepEqual(plays(), [START_AUDIO, END_AUDIO, END_AUDIO, START_AUDIO]);
 
     openingPlayer.emitEnded();
-    assert.deepEqual(plays(), [START_AUDIO, END_AUDIO, START_AUDIO, GUIDE_AUDIO]);
+    assert.deepEqual(plays(), [START_AUDIO, END_AUDIO, END_AUDIO, START_AUDIO, GUIDE_AUDIO]);
   }
 });
 
 test('unloading destroys the cue player and queued callbacks cannot start or restart audio', () => {
   for (const cue of ['waiting', 'start', 'end']) {
-    const { page, players, plays, advance, emitApp } = createPage({ withGuide: true });
+    const { page, plays, advance, emitApp } = createPage({ withGuide: true });
     page.startTimer();
     advance(cue === 'waiting' ? 2000 : 5000);
     if (cue === 'end') page.stopTimer();
     const beforeUnload = plays();
+    const activePlayer = page.audioPlayer;
     page.onUnload();
-    assert.equal(players[0].destroyed, true);
-    players[0].emitEnded();
+    assert.equal(activePlayer.destroyed, true);
+    activePlayer.emitEnded();
     emitApp('hide');
     emitApp('show');
     advance(6000);
@@ -1323,6 +1338,7 @@ test('either completion action can retry a failed save with the original session
     assert.equal(storage.get('timerPendingCompletion').text, '继续保留感受');
     assert.equal(toasts.at(-1).title, '保存失败，请重试');
     assert.deepEqual(navigations, [], 'a failed save must never open the daily page');
+    page.audioPlayer.emitEnded(); // This test exercises record retries, not a stalled native player.
     advance(60000);
     await page[action]();
     assert.equal(attempts.length, 2);
@@ -1685,6 +1701,7 @@ test('completion reflection survives page recreation within the same App runtime
   const h = createPage();
   h.page.applyDuration(1); h.page.startTimer(); h.advance(60000);
   h.page.onCompletionInput({ detail: { value: '保留这段感受' } });
+  h.page.audioPlayer.emitEnded();
   h.page.saveDurationOptions([20, 7, 10]);
   h.page.onUnload();
   const fresh = h.recreatePage();
@@ -1786,6 +1803,7 @@ test('a paused countdown keeps its session when recommendations change before pa
 test('manual countdown completion retains its reset display on return and recreation', () => {
   const h = createPage();
   h.page.startTimer(); h.advance(125000); h.page.handleStop();
+  h.page.audioPlayer.emitEnded();
   h.page.onShow();
   assert.equal(h.page.data.elapsedTime, 0);
   assert.equal(h.page.data.remainingTime, h.page.data.totalTime);
@@ -1850,18 +1868,19 @@ test('a countdown finishing during foreground page reconstruction announces once
   assert.equal(fresh.data.showCompletionDialog, true);
   assert.equal(fresh.pendingCompletion.duration, 1);
   assert.equal(h.plays().filter(src => src === END_AUDIO).length, 1);
+  fresh.audioPlayer.emitEnded();
   fresh.onUnload(); h.recreatePage();
   assert.equal(h.plays().filter(src => src === END_AUDIO).length, 1);
 });
 
-test('leaving the app discards a deferred completion cue without losing its completed record', () => {
+test('leaving the app preserves a deferred completion cue independently of its record', () => {
   const h = createPage();
   h.page.applyDuration(1); h.page.startTimer(); h.advance(59000); h.page.onUnload();
   h.advance(1000); h.emitApp('hide'); h.emitApp('show');
   const fresh = h.recreatePage();
   assert.equal(fresh.pendingCompletion.duration, 1);
   assert.equal(fresh.data.showCompletionDialog, true);
-  assert.equal(h.plays().filter(src => src === END_AUDIO).length, 0);
+  assert.equal(h.plays().filter(src => src === END_AUDIO).length, 1);
 });
 
 test('a completed countdown restores its full ring and selected time through confirmation, return and the next start', async () => {

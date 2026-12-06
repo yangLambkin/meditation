@@ -4,6 +4,7 @@ function createPage({ api, app }) {
   const getApp = () => app;
   const { createScreenBrightnessController } = require('./screenBrightness');
   const { isExplicitTimerExit } = require('./interruption');
+  const { END_CUE_KEY, MAX_RECOVERY_ATTEMPTS, createPendingEndCue, validEndCue } = require('./endCue');
   const checkinManager = require('../../utils/checkin');
   const contentSec = require('../../utils/contentSec');
   const dailyCardImage = require('../../utils/dailyCardImage');
@@ -51,6 +52,7 @@ function createPage({ api, app }) {
       completionAction: '',
       completionDailyFailed: false,
       completionNotice: '',
+      endCueStatus: 'idle',
 
       // 计时器控制
       timerInterval: null,
@@ -107,6 +109,12 @@ function createPage({ api, app }) {
       this.isAppHidden = this.timerApp._timerForeground === false;
       this.audioSuspended = false;
       this.deferredSessionSound = null;
+      this.currentSessionSound = null;
+      this.startSoundTimer = null;
+      this.startSoundRemaining = null;
+      this.startSoundScheduledAt = 0;
+      this.cueRequestRevision = 0;
+      this.endCue = null;
       this._countupInterrupted = false;
       this.countdownSession = this.timerApp.getCountdownSession();
       this.pendingCompletion = wx.getStorageSync('timerPendingCompletion') || null;
@@ -121,6 +129,7 @@ function createPage({ api, app }) {
       this.setupAppStateListeners();
       this.detachCountdown = this.countdownSession.attach((state, event) => this.onCountdownState(state, event));
       this.restoreTimerState();
+      this.safeTimerEffect('restore_end_cue', () => this.restorePendingEndCue());
       this.safeTimerEffect('restore_interrupted_audio', () => this.restoreInterruptedAudio());
     },
 
@@ -227,7 +236,7 @@ function createPage({ api, app }) {
 
     // 设置应用状态监听
     setupAppStateListeners() {
-      // 应用进入前台（屏幕打开）
+      // 应用进入前台；屏幕亮度与前后台是不同状态。
       this.appShowHandler = () => {
         if (this.isUnloaded) return;
         this.isAppHidden = false;
@@ -241,7 +250,7 @@ function createPage({ api, app }) {
         this.safeTimerEffect('resume_interrupted_audio', () => this.resumeInterruptedAudio());
       };
 
-      // 应用进入后台（屏幕关闭）
+      // 应用进入后台（包括锁屏、切换应用等）。
       this.appHideHandler = (options = {}) => {
         if (this.isUnloaded) return;
         this.isPageVisible = false;
@@ -258,6 +267,7 @@ function createPage({ api, app }) {
         }
         this.safeTimerEffect('exit_screen', () => this.restoreScreenSettings());
         if (explicit) {
+          if (this.currentSessionSound === 'end') this.persistEndCue('pending', { position: this.cuePosition() });
           this.safeTimerEffect('clear_interrupted_audio', () => this.clearInterruptedAudio());
           this.safeTimerEffect('exit_cue', () => this.destroyAudioPlayer());
           this.safeTimerEffect('exit_guide', () => this.stopBackgroundMusic());
@@ -281,7 +291,10 @@ function createPage({ api, app }) {
         if (this.data.isRunning) this.syncTimerTime();
         this.safeTimerEffect('resume_countup_checkpoint', () => this.resumeCountupCheckpoint());
         this.safeTimerEffect('resume_interrupted_audio', () => this.resumeInterruptedAudio());
-        if (this.isPageVisible && this.data.isRunning) this.safeTimerEffect('resume_brightness', () => this.startBrightnessControl());
+        if (this.isPageVisible && this.data.isRunning) {
+          this.safeTimerEffect('resume_keep_screen', () => this.setKeepScreenOn());
+          this.safeTimerEffect('resume_brightness', () => this.startBrightnessControl());
+        }
       };
       wx.onAppShow(this.appShowHandler);
       wx.onAppHide(this.appHideHandler);
@@ -331,6 +344,7 @@ function createPage({ api, app }) {
       if (isResuming && this.audioSuspended) this.audioSuspendedAt = Date.now();
       if (!isResuming) {
         this._countupInterrupted = false;
+        this.clearPendingEndCue();
         this.safeTimerEffect('clear_interrupted_audio', () => this.clearInterruptedAudio());
       }
 
@@ -383,7 +397,7 @@ function createPage({ api, app }) {
           this.scheduleStartSound(this.startSoundRemaining);
         } else if (this.currentSessionSound === 'start') {
           // 暂停后继续未播完的起坐音频，不从头重播。
-          if (this.canPlaySessionAudio()) this.audioPlayer.play();
+          if (this.canPlaySessionAudio()) this.requestCuePlayback();
           else this.suspendSessionAudio();
         } else {
           this.playBackgroundMusic();
@@ -469,7 +483,7 @@ function createPage({ api, app }) {
       const sessionId = this.sessionId || `timer_${this.data.startTimestamp}_${Math.random().toString(36).slice(2)}`;
       if (duration >= 1) {
         this.pendingCompletion = { sessionId, duration, endedAt, text: '' };
-        wx.setStorageSync('timerPendingCompletion', this.pendingCompletion);
+        this.safeTimerEffect('persist_completion', () => wx.setStorageSync('timerPendingCompletion', this.pendingCompletion));
       }
       this.stopTimer({ playEndSound: !silent });
       // 手动结束保留 stopTimer 的初始显示，本次实际时长已存入完成记录。
@@ -654,6 +668,7 @@ function createPage({ api, app }) {
           this.startSoundRemaining - (Date.now() - this.startSoundScheduledAt));
       }
       if (this.currentSessionSound === 'start' && this.audioPlayer) {
+        this.cancelCuePlaybackWait();
         this.safeTimerEffect('pause_cue', () => this.audioPlayer.pause());
       }
 
@@ -666,6 +681,7 @@ function createPage({ api, app }) {
     // 停止计时器
     stopTimer({ playEndSound = true, reason = 'cancel' } = {}) {
       const wasActive = this.data.isRunning || this.data.isPaused;
+      if (!playEndSound) this.clearPendingEndCue();
       if (this.data.isCountdown) this.countdownSession.cancel(reason);
       this.cleanupTimers();
 
@@ -892,8 +908,8 @@ function createPage({ api, app }) {
       this.safeTimerEffect('dim_screen', () => this.screenBrightness.dim());
     },
 
-    // 开始亮度控制（1分钟后降低亮度）
-    startBrightnessControl(delay = 60000) {
+    // 开始、继续或返回运行中的计时页后，留出 10 秒再调暗。
+    startBrightnessControl(delay = 10000) {
       if (this.brightnessTimer !== null) {
         clearTimeout(this.brightnessTimer);
         this.brightnessTimer = null;
@@ -935,6 +951,7 @@ function createPage({ api, app }) {
 
     onUnload() {
       if (this.isUnloaded) return;
+      if (this.currentSessionSound === 'end') this.persistEndCue('pending', { position: this.cuePosition() });
       const passive = !isExplicitTimerExit(this.timerApp._timerHideOptions)
         && (this.isAppHidden || this.timerApp._timerForeground === false || this.timerApp._timerAudioInterrupted);
       const handedCountup = passive && !this.data.isCountdown && (this.data.isRunning || this.data.isPaused);
@@ -1101,34 +1118,298 @@ function createPage({ api, app }) {
       this.applyDuration(Number(value));
     },
 
+    diagnoseCue(type, details = {}) {
+      const cue = details.cue || this.currentSessionSound;
+      this.countdownSession.diagnose(type, {
+        sessionId: this.endCue && cue === 'end' ? this.endCue.sessionId
+          : this.sessionId || this.pendingCompletion && this.pendingCompletion.sessionId,
+        cue, ...details
+      });
+    },
+
+    cuePosition(player = this.audioPlayer) {
+      try {
+        const position = Math.max(0, Number(player && player.currentTime) || 0,
+          Number(player && player.startTime) || 0);
+        return Number.isFinite(position) ? Math.min(60, position) : 0;
+      } catch (_) { return 0; }
+    },
+
+    persistEndCue(status, changes = {}) {
+      if (!this.endCue) return;
+      this.endCue = { ...this.endCue, ...changes, status, updatedAt: Date.now() };
+      const pending = status === 'played' ? null : { ...this.endCue };
+      this.timerApp._pendingEndCue = pending;
+      if (status === 'played') this.timerApp._endCueAcknowledgedSessionId = this.endCue.sessionId;
+      else if (this.timerApp._endCueAcknowledgedSessionId === this.endCue.sessionId) {
+        this.timerApp._endCueAcknowledgedSessionId = null;
+      }
+      this.safeTimerEffect('persist_end_cue', () => wx.setStorageSync(END_CUE_KEY, pending));
+      this.safeTimerEffect('render_end_cue', () => this.setData({ endCueStatus: status }));
+    },
+
+    clearPendingEndCue() {
+      if (this.endCue) this.timerApp._endCueAcknowledgedSessionId = this.endCue.sessionId;
+      this.endCue = null;
+      this.timerApp._pendingEndCue = null;
+      this.safeTimerEffect('clear_end_cue', () => wx.setStorageSync(END_CUE_KEY, null));
+      this.safeTimerEffect('render_end_cue', () => this.setData({ endCueStatus: 'idle' }));
+    },
+
+    ensurePendingEndCue() {
+      const sessionId = this.sessionId || this.pendingCompletion && this.pendingCompletion.sessionId
+        || this.endCue && this.endCue.sessionId;
+      if (!sessionId) return;
+      if (!this.endCue || this.endCue.sessionId !== sessionId || this.endCue.status === 'played') {
+        const stored = this.safeTimerEffect('read_end_cue', () => wx.getStorageSync(END_CUE_KEY));
+        this.endCue = validEndCue(stored, Date.now()) && stored.sessionId === sessionId
+          ? { ...stored } : createPendingEndCue(sessionId, Date.now());
+      }
+      this.persistEndCue('pending');
+    },
+
+    restorePendingEndCue() {
+      if (this.endCue) {
+        // Retry a previously failed checkpoint/acknowledgment write on foreground return.
+        this.persistEndCue(this.endCue.status);
+        return;
+      }
+      // The app-level countdown can enqueue a reminder while there is no Page.
+      // A null page cache must not conceal that new persisted intent.
+      const stored = wx.getStorageSync(END_CUE_KEY);
+      const memory = this.timerApp._pendingEndCue;
+      const saved = memory && (!stored || memory.updatedAt >= stored.updatedAt) ? memory : stored;
+      if (!saved) return;
+      if (saved.sessionId === this.timerApp._endCueAcknowledgedSessionId) {
+        wx.setStorageSync(END_CUE_KEY, null);
+        return;
+      }
+      if (!validEndCue(saved, Date.now())) { this.clearPendingEndCue(); return; }
+      const state = wx.getStorageSync('timerState');
+      if (this.pendingCompletion && this.pendingCompletion.sessionId !== saved.sessionId
+        || this.data.isRunning || this.data.isPaused
+        || state && (state.isRunning || state.isPaused || state.sessionId !== saved.sessionId)) {
+        this.clearPendingEndCue();
+        return;
+      }
+      this.endCue = { ...saved };
+      // A process/page disappearing during playback never acknowledged delivery.
+      this.persistEndCue(saved.status === 'playing' ? 'pending' : saved.status);
+    },
+
+    resumePendingEndCue() {
+      const cue = this.endCue;
+      if (!cue || cue.status === 'played' || this.data.isRunning || this.data.isPaused) return false;
+      if (!this.canPlaySessionAudio()) return true;
+      if (this.currentSessionSound === 'end' && !this.audioSuspended) return true;
+      if (cue.status === 'failed') {
+        if (cue.recoveryAttempts >= MAX_RECOVERY_ATTEMPTS) return true;
+        this.persistEndCue('pending', { recoveryAttempts: cue.recoveryAttempts + 1 });
+      }
+      this.playSessionSound('end', { position: cue.position });
+      return true;
+    },
+
+    replayEndCue() {
+      if (this.isUnloaded || this.data.isRunning || this.data.isPaused
+        || this.currentSessionSound === 'end' && !this.audioSuspended) return;
+      const sessionId = this.endCue && this.endCue.sessionId
+        || this.pendingCompletion && this.pendingCompletion.sessionId;
+      if (!sessionId) return;
+      this.endCue = createPendingEndCue(sessionId, Date.now());
+      this.persistEndCue('pending');
+      this.playSessionSound('end');
+    },
+
+    observeCueProgress(player) {
+      if (!this.isCurrentCuePlayable(player) || !this.cueOutputReady || this.currentSessionSound !== 'end') return;
+      const position = this.cuePosition(player);
+      if (position <= this.cueLastPosition + 0.01) return;
+      // Some clients deliver progress without Play; real progress also proves startup.
+      if (!this.cueStarted) {
+        this.cueStarted = true;
+        clearTimeout(this.cueStartTimer);
+        this.cueStartTimer = null;
+      }
+      this.cueLastPosition = position;
+      this.cueLastProgressAt = Date.now();
+      if (!this.cueProgressReported || Date.now() - this.cueCheckpointAt >= 5000) {
+        this.diagnoseCue(this.cueProgressReported ? 'cue_progress' : 'cue_first_progress', { position });
+        this.cueProgressReported = true;
+        this.cueCheckpointAt = Date.now();
+        this.persistEndCue('playing', { position });
+      }
+    },
+
+    watchCueProgress(player, revision) {
+      if (this.currentSessionSound !== 'end' || this.cueProgressTimer) return;
+      // Use native position as well as optional events on iOS, Android and HarmonyOS.
+      const check = () => {
+        this.cueProgressTimer = null;
+        if (revision !== this.cueRequestRevision || !this.isCurrentCuePlayable(player)) return;
+        this.observeCueProgress(player);
+        if (this.cueStarted && Date.now() - this.cueLastProgressAt >= 8000) {
+          this.handleSessionSoundFailure(player, { errMsg: 'playback progress stalled' });
+          return;
+        }
+        this.cueProgressTimer = setTimeout(check, 1000);
+      };
+      this.cueProgressTimer = setTimeout(check, 1000);
+    },
+
     createAudioPlayer() {
       if (this.audioPlayer || this.isUnloaded) return;
-      this.currentSessionSound = null;
-      this.startSoundTimer = null;
-      this.startSoundRemaining = null;
-      this.startSoundScheduledAt = 0;
       const player = wx.createInnerAudioContext();
       this.audioPlayer = player;
       player.loop = false;
       player.obeyMuteSwitch = false;
+      player.volume = 1;
 
       player.onPlay(() => {
-        if (this.audioPlayer !== player || this.isUnloaded) return;
+        if (!this.isCurrentCuePlayable(player) || !this.cueOutputReady) return;
+        if (!this.cueStarted) this.cueLastProgressAt = Date.now();
+        this.cueStarted = true;
+        clearTimeout(this.cueStartTimer);
+        this.cueStartTimer = null;
+        this.diagnoseCue('cue_play', { position: this.cuePosition(player) });
+        if (this.currentSessionSound === 'end') this.persistEndCue('playing');
+        this.watchCueProgress(player, this.cueRequestRevision);
         console.log('🔔 打坐提示音开始播放:', this.currentSessionSound);
       });
 
       player.onEnded(() => {
-        if (this.audioPlayer !== player || this.isUnloaded) return;
-        if (this.audioSuspended || !this.canPlaySessionAudio()) return;
+        if (!this.isCurrentCuePlayable(player)) return;
+        if (!this.cueStarted) {
+          this.handleSessionSoundFailure(player, { errMsg: 'ended before playback started' });
+          return;
+        }
         this.handleSessionSoundEnded();
       });
       player.onError((err) => {
-        if (this.audioPlayer !== player || this.isUnloaded) return;
-        if (this.audioSuspended || !this.canPlaySessionAudio()) return;
-        this.countdownSession.diagnose('cue_error', { code: err.errCode, cue: this.currentSessionSound });
-        console.error('❌ 打坐提示音播放失败:', err);
-        this.handleSessionSoundEnded();
+        this.handleSessionSoundFailure(player, err);
       });
+      // Optional native callbacks supplement polling; older clients may omit or reject them.
+      for (const [name, callback] of [
+        ['onTimeUpdate', () => this.observeCueProgress(player)],
+        ['onWaiting', () => {
+          if (this.isCurrentCuePlayable(player)) this.diagnoseCue('cue_waiting');
+        }],
+        ['onPause', () => this.handleSessionSoundFailure(player, { errMsg: 'unexpected native pause' })],
+        ['onStop', () => this.handleSessionSoundFailure(player, { errMsg: 'unexpected native stop' })]
+      ]) {
+        if (typeof player[name] === 'function') this.safeTimerEffect('cue_event', () => player[name](callback));
+      }
+      if (typeof player.onCanplay === 'function') this.safeTimerEffect('cue_event', () => player.onCanplay(() => {
+        // 某些真机会吞掉解码完成前的第一次 play；就绪后最多补一次。
+        if (!this.isCurrentCuePlayable(player) || !this.cueOutputReady
+          || this.cueStarted || this.cueCanplayRetried) return;
+        this.cueCanplayRetried = true;
+        try { player.play(); }
+        catch (error) { this.handleSessionSoundFailure(player, error); }
+      }));
+    },
+
+    isCurrentCuePlayable(player) {
+      return this.audioPlayer === player && !!this.currentSessionSound
+        && !this.audioSuspended && this.canPlaySessionAudio()
+        && (!this.data.isPaused || this.currentSessionSound === 'end');
+    },
+
+    cancelCuePlaybackWait() {
+      this.cueRequestRevision += 1;
+      clearTimeout(this.cueOptionsTimer);
+      clearTimeout(this.cueStartTimer);
+      clearTimeout(this.cueProgressTimer);
+      this.cueOptionsTimer = null;
+      this.cueStartTimer = null;
+      this.cueProgressTimer = null;
+      this.cueOutputReady = false;
+    },
+
+    requestCuePlayback() {
+      const player = this.audioPlayer;
+      this.cancelCuePlaybackWait();
+      const revision = this.cueRequestRevision;
+      this.cueStarted = false;
+      this.cueCanplayRetried = false;
+      let settled = false;
+      const play = (status) => {
+        if (settled) return;
+        settled = true;
+        if (revision !== this.cueRequestRevision || !this.isCurrentCuePlayable(player)) return;
+        clearTimeout(this.cueOptionsTimer);
+        this.cueOptionsTimer = null;
+        this.diagnoseCue('cue_audio_options', { status });
+        this.cueOutputReady = true;
+        this.cueLastPosition = this.cuePosition(player);
+        this.cueLastProgressAt = Date.now();
+        this.cueProgressReported = false;
+        this.cueCheckpointAt = Date.now();
+        // 只检查是否启动，不用短超时截断完整铃声；失败最多重建一次。
+        this.cueStartTimer = setTimeout(() => {
+          this.cueStartTimer = null;
+          if (revision === this.cueRequestRevision && !this.cueStarted) {
+            this.handleSessionSoundFailure(player, { errMsg: 'playback start timeout' });
+          }
+        }, 10000);
+        this.diagnoseCue('cue_play_request', { position: this.cueLastPosition });
+        this.watchCueProgress(player, revision);
+        try { player.play(); }
+        catch (error) { this.handleSessionSoundFailure(player, error); }
+      };
+      // 新基础库忽略实例上的 obeyMuteSwitch；长时间静坐和系统中断后重设全局选项。
+      if (typeof wx.setInnerAudioOption !== 'function') { play('unsupported'); return; }
+      this.cueOptionsTimer = setTimeout(() => play('timeout'), 1000);
+      try {
+        wx.setInnerAudioOption({
+          obeyMuteSwitch: false, speakerOn: true,
+          success: () => play('ready'), fail: () => play('failed')
+        });
+      } catch (error) { play('failed'); }
+    },
+
+    handleSessionSoundFailure(player, error = {}) {
+      if (!this.isCurrentCuePlayable(player)) return;
+      error = error || {};
+      const type = this.currentSessionSound;
+      const retry = this.cueRetry || 0;
+      this.diagnoseCue('cue_error', {
+        cue: type, retry, code: error.errCode,
+        message: String(error.errMsg || error.message || error).slice(0, 160)
+      });
+      let position = this.cuePosition(player);
+      // An exhausted/invalid resume offset must not turn a retry into an empty clip.
+      try {
+        const duration = Number(player && player.duration);
+        if (Number.isFinite(duration) && duration > 0 && position >= duration - 0.2) position = 0;
+      } catch (_) { /* Native properties may be unavailable during failure. */ }
+      if (type === 'end') this.persistEndCue('pending', { position });
+      if (retry < 1) {
+        this.playSessionSound(type, { position, retry: retry + 1 });
+        return;
+      }
+      // 先撤销当前铃声，防止 stop() 同步派发 Error 时再次进入失败处理。
+      if (type === 'end') {
+        this.cancelCuePlaybackWait();
+        this.currentSessionSound = null;
+        this.deferredSessionSound = null;
+        this.safeTimerEffect('clear_interrupted_audio', () => this.clearInterruptedAudio());
+        this.persistEndCue('failed', { position });
+      } else this.handleSessionSoundEnded();
+      this.safeTimerEffect('failed_cue_stop', () => { if (player) player.stop(); });
+      this.safeTimerEffect('cue_failure_notice', () => wx.showToast({
+        title: type === 'end' ? '静坐已结束，铃声播放失败' : '起坐铃声播放失败，计时继续', icon: 'none'
+      }));
+      if (type === 'end') {
+        const fallback = () => {
+          if (typeof wx.vibrateLong === 'function') this.safeTimerEffect('cue_failure_vibrate', () => wx.vibrateLong({ fail() {} }));
+        };
+        try {
+          if (typeof wx.vibrateShort === 'function') wx.vibrateShort({ type: 'heavy', fail: fallback });
+          else fallback();
+        }
+        catch (_) { fallback(); }
+      }
     },
 
     canPlaySessionAudio() {
@@ -1150,6 +1431,8 @@ function createPage({ api, app }) {
         this.audioSuspendedAt = Date.now();
       }
       this.audioSuspended = true;
+      this.cancelCuePlaybackWait();
+      if (this.currentSessionSound === 'end') this.persistEndCue('pending', { position: this.cuePosition() });
       this._interruptionTracked = true;
       this._resumeGuide = this._resumeGuide || this._guidePlaying === true;
       if (this.audioPlayer && this.currentSessionSound) this.audioPlayer.pause();
@@ -1181,6 +1464,8 @@ function createPage({ api, app }) {
       const saved = this.timerApp._interruptedAudio || wx.getStorageSync(INTERRUPTED_AUDIO_KEY);
       const sessionId = this.sessionId || this.pendingCompletion && this.pendingCompletion.sessionId;
       if (!saved || saved.sessionId !== sessionId) return;
+      // A durable end reminder supersedes a stale opening/guide interruption snapshot.
+      if (this.endCue && saved.sound !== 'end') return;
       if (![null, 'start', 'end'].includes(saved.sound) || !Number.isFinite(saved.capturedAt)
         || !Number.isFinite(saved.soundPosition) || saved.soundPosition < 0
         || !Number.isFinite(saved.guidePosition) || saved.guidePosition < 0
@@ -1212,6 +1497,8 @@ function createPage({ api, app }) {
     },
 
     resumeInterruptedAudio() {
+      this.safeTimerEffect('restore_end_cue', () => this.restorePendingEndCue());
+      if (this.resumePendingEndCue()) return;
       if (!this.canPlaySessionAudio() || !this.audioSuspended) return;
       // 手动暂停保持暂停；自然到时的收坐提示不受运行标志影响。
       if (this.data.isPaused && this.deferredSessionSound !== 'end') return;
@@ -1227,7 +1514,7 @@ function createPage({ api, app }) {
         this._resumeCuePosition = 0;
         this.playSessionSound(sound, { position });
       } else if (this.currentSessionSound && this.audioPlayer) {
-        this.audioPlayer.play();
+        this.requestCuePlayback();
       } else if (this.startSoundRemaining !== null && this.data.isRunning) {
         this.scheduleStartSound(this.startSoundRemaining);
       } else if (this._resumeGuide && this.data.isRunning) {
@@ -1264,8 +1551,9 @@ function createPage({ api, app }) {
       }, delay);
     },
 
-    playSessionSound(type, { position = 0 } = {}) {
+    playSessionSound(type, { position = 0, retry = 0 } = {}) {
       if (this.isUnloaded) return;
+      if (type === 'end') this.ensurePendingEndCue();
       this.stopSessionSound();
       if (!this.canPlaySessionAudio()) {
         this.deferredSessionSound = type;
@@ -1273,20 +1561,36 @@ function createPage({ api, app }) {
         this.audioSuspendedAt = Date.now();
         this._resumeCuePosition = position;
         this._interruptionTracked = true;
+        if (type === 'end') this.persistEndCue('pending', { position });
+        this.diagnoseCue('cue_deferred', { cue: type, appHidden: this.isAppHidden,
+          foreground: this.timerApp._timerForeground, interrupted: this.timerApp._timerAudioInterrupted });
         this.saveInterruptedAudio();
         return;
       }
-      if (!this.audioPlayer) this.createAudioPlayer();
       this.audioSuspended = false;
       this.deferredSessionSound = null;
       this.currentSessionSound = type;
-      this.audioPlayer.startTime = position;
-      this.audioPlayer.src = type === 'start' ? '/modules/timer/audio/起坐.mp3' : '/modules/timer/audio/收坐.mp3';
-      this.audioPlayer.play();
+      this.cueRetry = retry;
+      this.cueStarted = false;
+      // 每段铃声独占实例，旧音源的迟到回调不能清掉收坐状态。
+      if (this.audioPlayer && (this.audioPlayer.src || retry > 0)) {
+        const oldPlayer = this.audioPlayer;
+        this.audioPlayer = null;
+        this.safeTimerEffect('release_cue', () => oldPlayer.destroy());
+      }
+      try {
+        if (!this.audioPlayer) this.createAudioPlayer();
+        const player = this.audioPlayer;
+        player.startTime = position;
+        player.src = type === 'start' ? '/modules/timer/audio/起坐.mp3' : '/modules/timer/audio/收坐.mp3';
+        // 设置音源也可能同步触发 Error 并重建；旧调用不能再次播放新实例。
+        if (this.audioPlayer === player && this.currentSessionSound === type) this.requestCuePlayback();
+      } catch (error) { this.handleSessionSoundFailure(this.audioPlayer, error); }
       this.saveInterruptedAudio();
     },
 
     stopSessionSound() {
+      this.cancelCuePlaybackWait();
       if (this.startSoundTimer !== null) {
         clearTimeout(this.startSoundTimer);
         this.startSoundTimer = null;
@@ -1294,11 +1598,16 @@ function createPage({ api, app }) {
       this.startSoundRemaining = null;
       this.currentSessionSound = null;
       this.deferredSessionSound = null;
-      if (this.audioPlayer) this.audioPlayer.stop();
+      if (this.audioPlayer) this.safeTimerEffect('stop_native_cue', () => this.audioPlayer.stop());
     },
 
     handleSessionSoundEnded() {
+      this.cancelCuePlaybackWait();
       const wasStartSound = this.currentSessionSound === 'start';
+      if (this.currentSessionSound === 'end') {
+        this.diagnoseCue('cue_ended', { position: this.cuePosition() });
+        this.persistEndCue('played', { position: this.cuePosition() });
+      }
       this.currentSessionSound = null;
       // 起坐播完后才接着播放引导，避免两段音频同时播放。
       if (wasStartSound && this.data.isRunning && !this.isUnloaded) {

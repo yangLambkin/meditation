@@ -1333,6 +1333,38 @@ button.duration-move-pressed {
   line-height: 1.6;
 }
 
+.completion-audio,
+.end-cue-notice {
+  margin-top: 16rpx;
+  color: #8b8376;
+  font-size: 24rpx;
+}
+
+.end-cue-notice {
+  text-align: center;
+}
+
+.end-cue-replay {
+  display: inline-block;
+  margin: 0;
+  padding: 0 16rpx;
+  min-height: 64rpx;
+  border-radius: 12rpx;
+  color: #80683e;
+  background: #f5f1e9;
+  font-size: 24rpx;
+  line-height: 64rpx;
+}
+
+.end-cue-replay::after {
+  border: none;
+}
+
+.completion-audio-hint {
+  display: block;
+  margin-bottom: 8rpx;
+}
+
 .completion-hint {
   margin-top: 16rpx;
   color: #969084;

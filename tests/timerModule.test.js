@@ -154,13 +154,14 @@ test('historical five-second delay and start bell before guide remain unchanged'
   assert.equal(h.played(GUIDE_AUDIO).length, 1);
 });
 
-test('single page route loads the module directly and historical bell bytes are preserved', () => {
+test('timer tab loads the V3.0.7 page and historical bell bytes are preserved', () => {
   const root = path.resolve(__dirname, '../miniprogram');
   const app = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8'));
   assert.ok(app.pages.includes('pages/timer/timer'));
   assert.ok(!app.pages.some(page => page.includes('timerSettings')));
   assert.ok(!app.subPackages.some(pkg => pkg.root.includes('timer')));
-  assert.match(fs.readFileSync(path.join(root, 'pages/timer/timer.js'), 'utf8'), /Page\(createTimerPage\(\)\)/);
+  assert.ok(app.tabBar.list.some(tab => tab.pagePath === 'pages/timer/timer'));
+  assert.match(fs.readFileSync(path.join(root, 'pages/timer/timer.js'), 'utf8'), /modules\/timer-v307\/screenBrightness/);
   assert.ok(!fs.existsSync(path.join(root, 'modules/timer/implementations')));
   for (const [name, expected] of [
     ['起坐.mp3', '990157e813e1ac6601770a37e0a583fc524731386411a8787100c3fa27493d0d'],

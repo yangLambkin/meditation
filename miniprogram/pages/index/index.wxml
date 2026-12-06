@@ -100,7 +100,10 @@
         <button class="checkin-retry-button" bindtap="openCheckinUploadPreview" loading="{{checkinRetrying}}" disabled="{{checkinRetrying || checkinSubmitting}}" hover-class="checkin-record-active">重试上传</button>
       </view>
       <view class="checkin-deletion-sync" wx:for="{{bijingDeletionTasks}}" wx:key="date">
-        <text class="checkin-day-date">{{item.date}}</text>
+        <view class="checkin-deletion-sync-heading">
+          <text class="checkin-day-date">{{item.date}}</text>
+          <button wx:if="{{item.status === 'synced'}}" class="checkin-deletion-sync-close" catchtap="dismissBijingSyncNotice" data-date="{{item.date}}" data-revision="{{item.revision}}" aria-label="关闭已同步提示" hover-class="checkin-record-active">×</button>
+        </view>
         <view class="record-bijing-sync">
           <text class="record-bijing-text record-bijing-{{item.status}}">{{item.message}}</text>
           <button wx:if="{{item.canRetry}}" class="record-bijing-retry" catchtap="retryBijingSync" data-date="{{item.date}}" hover-class="checkin-record-active">重试必经同步</button>
