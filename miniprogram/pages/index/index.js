@@ -21,6 +21,7 @@ function refreshAlertsAfterAccountChange(previousAccount, account) {
 
 Page({
   ...homeBackfill.methods,
+  ...practiceEntry.pickerMethods,
   data: {
     ...homeBackfill.data,
     currentYear: 2026,
@@ -33,6 +34,7 @@ Page({
     wisdomQuote: '"' + dailyWisdom.DEFAULT_QUOTE + '"', // 每日一言金句
     hasUserInfo: false, // 是否已获取用户信息
     recordsVisible: true,
+    recordContext: null,
     checkinDate: '',
     checkinTime: '',
     minCheckinDate: '',
@@ -76,7 +78,7 @@ Page({
 
   openPracticePicker() {
     if (!practiceEntry.recordsVisible()) return;
-    practiceEntry.choosePractice(type => {
+    practiceEntry.choosePractice(this, type => {
       if (type === 'sitting') return this.openCheckinModal();
       try { wx.setStorageSync('practiceRecordEntry', type); }
       catch (_) { wx.showToast({ title: '暂时无法打开功课，请重试', icon: 'none' }); return; }
@@ -1834,6 +1836,7 @@ Page({
    * 生命周期函数--监听页面隐藏
    */
   onHide() {
+    if (this.data.showEntryPicker) this.closeEntryPicker();
     this._checkinPageHidden = true;
     this._checkinActionVersion = (this._checkinActionVersion || 0) + 1;
     if (this._checkinEditLoading) {

@@ -330,3 +330,21 @@ test('normalization and both registry namespaces produce deterministic noncollid
   assert.equal(normalizeStudentNumber(' bjabc '), 'BJABC');
   assert.notEqual(bindingId('student', 'a'), bindingId('account', 'a'));
 });
+
+test('private practice access uses the current unique cloud binding, including unambiguous legacy profiles', async () => {
+  const app = harness({ users: [profile('a'), profile('b')] });
+  const bound = await app.bind('a', 'BJone');
+  const version = bound.data.bindingVersion;
+  assert.equal(await app.resolveBoundStudent('a', 'BJONE', version), 'BJONE');
+  assert.equal(await app.resolveBoundStudent('b', 'BJONE', version), null);
+  assert.equal(await app.resolveBoundStudent('a', 'BJTWO', version), null);
+  assert.equal(await app.resolveBoundStudent('a', 'BJONE', 'previous'), null);
+  await app.unbind('a', 'BJone', version);
+  assert.equal(await app.resolveBoundStudent('a', 'BJONE', version), null);
+
+  const legacy = harness({ users: [profile('a', { bijingBound: true, bijingStudentNumber: ' BJone ' })] });
+  assert.equal(await legacy.resolveBoundStudent('a', 'BJONE', ''), 'BJONE');
+  legacy.addLegacy(profile('b', { bijingBound: true, bijingStudentNumber: 'bjone' }));
+  assert.equal(await legacy.resolveBoundStudent('a', 'BJONE', ''), null);
+  assert.equal(await legacy.resolveBoundStudent('b', 'BJONE', ''), null);
+});

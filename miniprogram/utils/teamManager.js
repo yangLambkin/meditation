@@ -9,7 +9,7 @@ const memberIdsOf = team => Array.isArray(team.members)
 const deputyIdsOf = team => [...new Set((Array.isArray(team.deputyLeaders) ? team.deputyLeaders : [])
   .filter(id => typeof id === 'string' && id !== team.creator && memberIdsOf(team).includes(id)))];
 const isLocalIcon = icon => typeof icon === 'string' && /^(wxfile:\/\/|https?:\/\/tmp\/|\/tmp\/)/.test(icon);
-const PRACTICE_TYPES = ['sitting', 'walking', 'instant', 'learning', 'kindness', 'clapping'];
+const { PRACTICES } = require('./practicePreferences.js');
 const creationFingerprint = teamInfo => JSON.stringify([
   teamInfo && typeof teamInfo.name === 'string' ? teamInfo.name.trim() : '',
   teamInfo && typeof teamInfo.description === 'string' ? teamInfo.description.trim() : '',
@@ -112,7 +112,7 @@ class TeamManager {
       const name = teamInfo && typeof teamInfo.name === 'string' ? teamInfo.name.trim() : '';
       if (!name) throw new Error('请输入团队名称');
       const practiceType = teamInfo.practiceType || 'sitting';
-      if (!PRACTICE_TYPES.includes(practiceType)) throw new Error('请选择有效的功课类型');
+      if (!PRACTICES.some(item => item.type === practiceType)) throw new Error('请选择有效的功课类型');
       const fingerprint = creationFingerprint(teamInfo);
       const operation = this.getCreationOperation(openid, fingerprint);
       let icon = teamInfo.icon || '/images/icons/team.png';

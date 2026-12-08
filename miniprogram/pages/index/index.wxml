@@ -148,6 +148,7 @@
     </view>
   </view>
 
+  <include src="../../templates/practiceEntryPicker.wxml" />
   <include src="../../templates/practiceForm.wxml" />
 
   <view wx:if="{{showCheckinUploadPreview}}" class="checkin-modal">

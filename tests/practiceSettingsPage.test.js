@@ -10,11 +10,11 @@ const PREFIX = 'practice_entry_preferences_v1';
 const keyFor = openid => openid === undefined || openid === null || openid === ''
   ? `${PREFIX}:guest` : `${PREFIX}:account:${encodeURIComponent(openid)}`;
 const recordsKeyFor = openid => keyFor(openid).replace(PREFIX, 'practice_records_visible_v1');
-const TYPES = ['sitting', 'walking', 'instant', 'learning', 'kindness', 'clapping'];
+const TYPES = ['sitting', 'walking', 'instant', 'learning', 'kindness', 'clapping', 'observation'];
 const plain = value => JSON.parse(JSON.stringify(value));
 const changeEvent = (type, value) => ({ currentTarget: { dataset: { type } }, detail: { value } });
 
-function createPage({ openid = 'oz-owner', hiddenTypes, recordsVisible } = {}) {
+function createPage({ openid = 'oz-owner', hiddenTypes, recordsVisible, custom = { getOwner: () => null } } = {}) {
   const storage = new Map([['userOpenId', openid]]);
   if (hiddenTypes !== undefined) storage.set(keyFor(openid), structuredClone(hiddenTypes));
   if (recordsVisible !== undefined) storage.set(recordsKeyFor(openid), recordsVisible);
@@ -41,7 +41,11 @@ function createPage({ openid = 'oz-owner', hiddenTypes, recordsVisible } = {}) {
   function openPage() {
     let definition;
     vm.runInNewContext(fs.readFileSync(pagePath, 'utf8'), {
-      require(name) { assert.equal(name, '../../utils/practicePreferences.js'); return preferences; },
+      require(name) {
+        if (name === '../../utils/customPracticeApi.js') return custom;
+        assert.equal(name, '../../utils/practicePreferences.js');
+        return preferences;
+      },
       Page(value) { definition = value; }, getApp: () => app, wx, console
     }, { filename: pagePath });
     return { ...definition, data: structuredClone(definition.data),
@@ -56,12 +60,32 @@ function createPage({ openid = 'oz-owner', hiddenTypes, recordsVisible } = {}) {
 
 function visibleTypes(page) { return plain(page.data.entries.filter(item => item.visible).map(item => item.type)); }
 
+test('settings renders immediately and preloads a missing management list for its shortcut', async () => {
+  const owner = { openid: 'oz-owner' }, calls = [];
+  let finish, cached = null;
+  const h = createPage({ custom: {
+    getOwner: () => owner, getCachedPractices: () => cached,
+    list(account, status) {
+      calls.push([account, status]);
+      return new Promise(resolve => { finish = resolve; });
+    }
+  } });
+  const opening = h.page.onShow();
+  assert.deepEqual(visibleTypes(h.page), TYPES);
+  assert.deepEqual(calls, [[owner, 'all']]);
+  cached = [];
+  finish(cached);
+  await opening;
+  await h.page.onShow();
+  assert.equal(calls.length, 1);
+});
+
 test('onShow renders all default practice entries with their metadata and no storage writes', () => {
   const h = createPage();
   h.page.onShow();
   assert.deepEqual(plain(h.page.data.entries), plain(h.preferences.PRACTICES.map(item => ({ ...item, visible: true }))));
   assert.deepEqual(visibleTypes(h.page), TYPES);
-  assert.equal(h.page.data.visibleCount, 6);
+  assert.equal(h.page.data.visibleCount, 7);
   assert.equal(h.page.data.hiddenCount, 0);
   assert.equal(h.page.data.recordsVisible, true);
   assert.equal(h.page.data.error, '');
@@ -71,13 +95,13 @@ test('onShow renders all default practice entries with their metadata and no sto
 test('onShow loads saved hidden entries and rereads them when the settings page returns', () => {
   const h = createPage({ hiddenTypes: ['clapping', 'walking'] });
   h.page.onShow();
-  assert.deepEqual(visibleTypes(h.page), ['sitting', 'instant', 'learning', 'kindness']);
-  assert.equal(h.page.data.visibleCount, 4);
+  assert.deepEqual(visibleTypes(h.page), ['sitting', 'instant', 'learning', 'kindness', 'observation']);
+  assert.equal(h.page.data.visibleCount, 5);
   assert.equal(h.page.data.hiddenCount, 2);
   h.storage.set(keyFor('oz-owner'), ['instant']);
   h.page.onShow();
   assert.deepEqual(visibleTypes(h.page), TYPES.filter(type => type !== 'instant'));
-  assert.equal(h.page.data.visibleCount, 5);
+  assert.equal(h.page.data.visibleCount, 6);
   assert.equal(h.page.data.hiddenCount, 1);
   assert.equal(h.writes.length, 0);
 });
@@ -89,7 +113,7 @@ test('switch changes persist immediately and reopening the page preserves both d
   assert.deepEqual(h.storage.get(keyFor('oz-owner')), ['walking']);
   assert.deepEqual(h.writes, [{ key: keyFor('oz-owner'), value: ['walking'] }]);
   assert.equal(h.page.data.entries.find(item => item.type === 'walking').visible, false);
-  assert.equal(h.page.data.visibleCount, 5);
+  assert.equal(h.page.data.visibleCount, 6);
   assert.equal(h.page.data.hiddenCount, 1);
   const reopened = h.openPage();
   reopened.onShow();
@@ -100,7 +124,7 @@ test('switch changes persist immediately and reopening the page preserves both d
   const openedAgain = h.openPage();
   openedAgain.onShow();
   assert.deepEqual(visibleTypes(openedAgain), TYPES);
-  assert.equal(openedAgain.data.visibleCount, 6);
+  assert.equal(openedAgain.data.visibleCount, 7);
   assert.equal(openedAgain.data.hiddenCount, 0);
 });
 
@@ -110,12 +134,12 @@ test('restoreAll restores every practice switch while retaining the disabled rec
   h.page.restoreAll();
   assert.deepEqual(h.storage.get(keyFor('oz-owner')), []);
   assert.deepEqual(visibleTypes(h.page), TYPES);
-  assert.equal(h.page.data.visibleCount, 6);
+  assert.equal(h.page.data.visibleCount, 7);
   assert.equal(h.page.data.hiddenCount, 0);
   assert.equal(h.page.data.error, '');
   assert.equal(h.page.data.recordsVisible, false);
   assert.equal(h.storage.get(recordsKeyFor('oz-owner')), false);
-  assert.deepEqual(h.toast, [{ title: '已显示全部功课', icon: 'success' }]);
+  assert.deepEqual(h.toast, [{ title: '已显示全部系统功课', icon: 'success' }]);
   const reopened = h.openPage();
   reopened.onShow();
   assert.deepEqual(visibleTypes(reopened), TYPES);
@@ -147,7 +171,7 @@ test('all practice switches may be turned off and stay off after reopening', () 
   h.page.onShow();
   for (const [index, type] of TYPES.entries()) {
     h.page.onEntryChange(changeEvent(type, false));
-    assert.equal(h.page.data.visibleCount, 5 - index, type);
+    assert.equal(h.page.data.visibleCount, 6 - index, type);
     assert.equal(h.page.data.hiddenCount, index + 1, type);
   }
   assert.deepEqual(h.storage.get(keyFor('oz-owner')), TYPES);
@@ -157,7 +181,7 @@ test('all practice switches may be turned off and stay off after reopening', () 
   reopened.onShow();
   assert.deepEqual(visibleTypes(reopened), []);
   assert.equal(reopened.data.visibleCount, 0);
-  assert.equal(reopened.data.hiddenCount, 6);
+  assert.equal(reopened.data.hiddenCount, 7);
 });
 
 test('a failed switch save first applies the gesture then restores the prior switch values and shows an error', () => {
@@ -172,7 +196,7 @@ test('a failed switch save first applies the gesture then restores the prior swi
   assert.equal(changedEntries[0].find(item => item.type === 'walking').visible, false);
   assert.deepEqual(changedEntries.at(-1), previousEntries);
   assert.deepEqual(plain(h.page.data.entries), previousEntries);
-  assert.equal(h.page.data.visibleCount, 5);
+  assert.equal(h.page.data.visibleCount, 6);
   assert.equal(h.page.data.hiddenCount, 1);
   assert.deepEqual(h.storage.get(keyFor('oz-owner')), ['kindness']);
   assert.match(h.page.data.error, /保存|重试/);
@@ -188,7 +212,7 @@ test('a failed restore leaves existing preferences in place and never reports su
   h.page.restoreAll();
   assert.deepEqual(plain(h.page.data.entries), previousEntries);
   assert.deepEqual(h.storage.get(keyFor('oz-owner')), ['sitting', 'clapping']);
-  assert.equal(h.page.data.visibleCount, 4);
+  assert.equal(h.page.data.visibleCount, 5);
   assert.equal(h.page.data.hiddenCount, 2);
   assert.ok(h.page.data.error);
   assert.equal(h.toast.some(item => item.icon === 'success'), false);

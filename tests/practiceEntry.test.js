@@ -8,11 +8,10 @@ const miniprogramPath = path.join(__dirname, '../miniprogram');
 const plain = value => JSON.parse(JSON.stringify(value));
 const SETTINGS_URL = '/pages/practiceSettings/practiceSettings';
 
-function harness({ recordsVisible = true } = {}) {
+function harness({ recordsVisible = true, custom } = {}) {
   const storage = new Map([['userOpenId', 'owner-a'], ['practice_records_visible_v1:account:owner-a', recordsVisible]]);
   const readFailures = new Map(), writeFailures = new Map();
-  const actionSheet = { failure: null, error: null };
-  const calls = { sheets: [], modals: [], toast: [], navigateTo: [], switchTab: [], writes: [], chosen: [], forms: [], sitting: 0 };
+  const calls = { toast: [], navigateTo: [], switchTab: [], writes: [], forms: [], sitting: 0 };
   const wx = {
     getStorageSync(key) {
       if (readFailures.has(key)) throw readFailures.get(key);
@@ -23,12 +22,6 @@ function harness({ recordsVisible = true } = {}) {
       if (writeFailures.has(key)) throw writeFailures.get(key);
       storage.set(key, structuredClone(value));
     },
-    showActionSheet(value) {
-      calls.sheets.push(value);
-      if (actionSheet.error) throw actionSheet.error;
-      if (actionSheet.failure) value.fail(actionSheet.failure);
-    },
-    showModal: value => calls.modals.push(value),
     showToast: value => calls.toast.push(value),
     navigateTo: value => calls.navigateTo.push(value),
     switchTab: value => calls.switchTab.push(value)
@@ -36,12 +29,17 @@ function harness({ recordsVisible = true } = {}) {
   const modules = new Map();
   function loadModule(name) {
     const filename = path.basename(name);
+    if (filename === 'practiceAuth.js') return { getOwner: custom ? custom.getOwner : () => null };
+    if (filename === 'practiceApi.js') return { sameOwner: (a, b) => !!a && a === b,
+      assertOwner: owner => assert.equal(owner, custom.getOwner()) };
+    if (['practiceConfig.js', 'cloudApi.js'].includes(filename)) return {};
     if (modules.has(filename)) return modules.get(filename);
-    assert.ok(['practicePreferences.js', 'practiceEntry.js'].includes(filename), `Unexpected shared module: ${name}`);
+    assert.ok(['customPracticeApi.js', 'practicePreferences.js', 'practiceEntry.js', 'practiceDay.js', 'dateUtil.js'].includes(filename), `Unexpected shared module: ${name}`);
     const module = { exports: {} };
     vm.runInNewContext(fs.readFileSync(path.join(miniprogramPath, 'utils', filename), 'utf8'), {
       module, exports: module.exports, require: loadModule, wx, console
     }, { filename });
+    if (filename === 'customPracticeApi.js') Object.assign(module.exports, custom);
     modules.set(filename, module.exports);
     return module.exports;
   }
@@ -58,7 +56,7 @@ function harness({ recordsVisible = true } = {}) {
     };
     function pageRequire(name) {
       const base = path.basename(name);
-      if (['practicePreferences.js', 'practiceEntry.js'].includes(base)) return loadModule(base);
+      if (['practicePreferences.js', 'practiceEntry.js', 'customPracticeApi.js'].includes(base)) return loadModule(base);
       if (base === 'practicePage.js') {
         const filename = path.join(miniprogramPath, 'pages/practices/practicePage.js');
         const module = { exports: {} };
@@ -80,223 +78,213 @@ function harness({ recordsVisible = true } = {}) {
       openSittingForm() { calls.sitting++; },
       openForm(type) { calls.forms.push(type); } };
   }
-  return { storage, calls, preferences, entry, readFailures, writeFailures, actionSheet, loadPage,
-    choose() { entry.choosePractice(type => calls.chosen.push(type)); },
+  return { storage, calls, preferences, entry, customApi: loadModule('customPracticeApi.js'), readFailures, writeFailures, loadPage,
     changeAccount(openid) { if (openid === undefined) storage.delete('userOpenId'); else storage.set('userOpenId', openid); } };
 }
 
-function openEntry(h, pageName) {
-  if (!pageName) return h.choose();
+const customUrl = '/subpackages/custom/pages/practices/practices';
+const select = (page, type) => page.selectPracticeEntry({ detail: { type } });
+function open(h, pageName) {
   const page = h.loadPage(pageName);
-  return pageName === 'index' ? page.openPracticePicker() : page.choosePractice();
+  if (pageName === 'index') page.openPracticePicker();
+  else page.choosePractice();
+  return page;
 }
 
-function assertNoEntryAction(h) {
-  assert.deepEqual(h.calls.chosen, []);
-  assert.deepEqual(h.calls.forms, []);
-  assert.equal(h.calls.sitting, 0);
-  assert.equal(h.calls.navigateTo.length, 0);
-  assert.equal(h.calls.switchTab.length, 0);
-  assert.equal(h.storage.has('practiceRecordEntry'), false);
-}
-
-test('native picker failures show a retry hint without invoking an entry action', () => {
-  for (const pageName of [null, 'index', 'practices', 'practiceHistory']) {
+for (const pageName of ['index', 'practices', 'practiceHistory']) {
+  test(`${pageName}: every visible practice opens the corresponding form from the scrollable picker`, () => {
     const h = harness();
-    h.actionSheet.failure = { errMsg: 'showActionSheet:fail api unavailable' };
-    assert.doesNotThrow(() => openEntry(h, pageName));
-    assert.equal(h.calls.sheets.length, 1);
-    assert.match(h.calls.toast.at(-1).title, /重试/);
-    assertNoEntryAction(h);
-    h.actionSheet.failure = null;
-    openEntry(h, pageName);
-    assert.equal(h.calls.sheets.length, 2);
-  }
-});
+    for (const { type } of h.preferences.PRACTICES) {
+      const page = open(h, pageName);
+      assert.equal(page.data.showEntryPicker, true);
+      assert.deepEqual(plain(page.data.entryOptions), plain(h.preferences.PRACTICES));
+      select(page, type);
+      assert.equal(page.data.showEntryPicker, false);
+      if (type === 'sitting') assert.equal(h.calls.sitting, 1);
+      else if (pageName === 'index') {
+        assert.equal(h.storage.get('practiceRecordEntry'), type);
+        assert.equal(h.calls.switchTab.at(-1).url, '/pages/practices/practices');
+      } else assert.equal(h.calls.forms.at(-1), type);
+    }
+  });
 
-test('cancelling the native picker stays quiet without invoking an entry action', () => {
-  for (const pageName of [null, 'index', 'practices', 'practiceHistory']) {
-    const h = harness();
-    h.actionSheet.failure = { errMsg: 'showActionSheet:fail cancel' };
-    assert.doesNotThrow(() => openEntry(h, pageName));
-    assert.equal(h.calls.sheets.length, 1);
-    assert.deepEqual(h.calls.toast, []);
-    assertNoEntryAction(h);
-  }
-});
-
-test('synchronous native picker errors show a retry hint without invoking an entry action', () => {
-  for (const pageName of [null, 'index', 'practices', 'practiceHistory']) {
-    const h = harness();
-    h.actionSheet.error = new Error('native picker unavailable');
-    assert.doesNotThrow(() => openEntry(h, pageName));
-    assert.equal(h.calls.sheets.length, 1);
-    assert.match(h.calls.toast.at(-1).title, /重试/);
-    assertNoEntryAction(h);
-  }
-});
-
-test('filtered picker indices resolve to the displayed practice rather than the original position', () => {
-  const h = harness();
-  h.preferences.saveHiddenTypes(['sitting', 'walking', 'instant', 'learning']);
-  h.choose();
-  assert.deepEqual(plain(h.calls.sheets[0].itemList), ['日行一善', '禅拍']);
-  h.calls.sheets[0].success({ tapIndex: 0 });
-  h.calls.sheets[0].success({ tapIndex: 1 });
-  assert.deepEqual(h.calls.chosen, ['kindness', 'clapping']);
-});
-
-test('each supported practice can remain as the first and only picker choice', () => {
-  const h = harness();
-  for (const practice of h.preferences.PRACTICES) {
-    h.preferences.saveHiddenTypes(h.preferences.PRACTICES.filter(item => item.type !== practice.type).map(item => item.type));
-    h.choose();
-    assert.deepEqual(plain(h.calls.sheets.at(-1).itemList), [practice.name]);
-    h.calls.sheets.at(-1).success({ tapIndex: 0 });
-    assert.equal(h.calls.chosen.at(-1), practice.type);
-  }
-});
-
-test('opening the picker rereads settings and a newly hidden old choice cannot be selected', () => {
-  const h = harness();
-  h.choose();
-  const oldSheet = h.calls.sheets[0];
-  assert.equal(oldSheet.itemList.length, 6);
-  h.preferences.saveHiddenTypes(['sitting', 'walking', 'instant', 'learning']);
-  oldSheet.success({ tapIndex: 0 });
-  assert.deepEqual(h.calls.chosen, []);
-  h.choose();
-  assert.deepEqual(plain(h.calls.sheets[1].itemList), ['日行一善', '禅拍']);
-  h.calls.sheets[1].success({ tapIndex: 0 });
-  assert.deepEqual(h.calls.chosen, ['kindness']);
-});
-
-test('a selection from a previous account is discarded before invoking its entry action', () => {
-  const h = harness();
-  h.choose();
-  h.changeAccount('owner-b');
-  h.calls.sheets[0].success({ tapIndex: 4 });
-  assert.deepEqual(h.calls.chosen, []);
-  assert.equal(h.calls.navigateTo.length, 0);
-  assert.equal(h.calls.switchTab.length, 0);
-  assert.match(h.calls.toast.at(-1).title, /账号已变化/);
-  h.preferences.saveHiddenTypes(['sitting', 'walking', 'instant', 'learning', 'kindness']);
-  h.choose();
-  assert.deepEqual(plain(h.calls.sheets.at(-1).itemList), ['禅拍']);
-});
-
-test('hiding every entry offers settings and respects both confirmation and cancellation', () => {
-  for (const confirm of [false, true]) {
+  test(`${pageName}: personal practices and settings remain reachable when all system entries are hidden`, () => {
     const h = harness();
     h.preferences.saveHiddenTypes(h.preferences.PRACTICES.map(item => item.type));
-    h.choose();
-    assert.equal(h.calls.sheets.length, 0);
-    assert.equal(h.calls.modals.length, 1);
-    assert.match(h.calls.modals[0].title, /全部隐藏/);
-    h.calls.modals[0].success({ confirm });
-    assert.deepEqual(plain(h.calls.navigateTo), confirm ? [{ url: SETTINGS_URL }] : []);
-    assert.deepEqual(h.calls.chosen, []);
-    assert.equal(h.calls.switchTab.length, 0);
-  }
-});
+    const custom = open(h, pageName);
+    assert.deepEqual(plain(custom.data.entryOptions), []);
+    custom.openCustomPracticeEntry();
+    assert.equal(h.calls.navigateTo.at(-1).url, customUrl);
+    assert.equal(custom.data.showEntryPicker, false);
+    const settings = open(h, pageName);
+    settings.openEntrySettings();
+    assert.equal(h.calls.navigateTo.at(-1).url, SETTINGS_URL);
+    assert.equal(settings.data.showEntryPicker, false);
+  });
 
-test('a stale all-hidden confirmation cannot navigate after the account changes', () => {
-  const h = harness();
-  h.preferences.saveHiddenTypes(h.preferences.PRACTICES.map(item => item.type));
-  h.choose();
-  h.changeAccount(undefined);
-  h.calls.modals[0].success({ confirm: true });
-  assert.equal(h.calls.navigateTo.length, 0);
-  assert.equal(h.calls.switchTab.length, 0);
-  assert.match(h.calls.toast.at(-1).title, /账号已变化/);
-});
-
-test('account storage errors prevent opening or completing a picker without navigating', () => {
-  const h = harness();
-  h.readFailures.set('userOpenId', new Error('账号存储不可用'));
-  h.choose();
-  assert.equal(h.calls.sheets.length, 0);
-  assert.equal(h.calls.modals.length, 0);
-  assert.ok(h.calls.toast.length);
-  h.readFailures.clear();
-  h.choose();
-  h.readFailures.set('userOpenId', new Error('账号存储不可用'));
-  h.calls.sheets[0].success({ tapIndex: 0 });
-  assert.deepEqual(h.calls.chosen, []);
-  assert.equal(h.calls.navigateTo.length, 0);
-  assert.equal(h.calls.switchTab.length, 0);
-});
-
-test('invalid picker indices cannot invoke any practice entry', () => {
-  const h = harness();
-  h.choose();
-  for (const tapIndex of [-1, 6, 99, 0.5, undefined]) h.calls.sheets[0].success({ tapIndex });
-  assert.deepEqual(h.calls.chosen, []);
-  assert.equal(h.calls.navigateTo.length, 0);
-  assert.equal(h.calls.switchTab.length, 0);
-});
-
-test('the home entry stores kindness and opens records when kindness is the first visible choice', () => {
-  const h = harness();
-  h.preferences.saveHiddenTypes(['sitting', 'walking', 'instant', 'learning']);
-  const page = h.loadPage('index');
-  page.openPracticePicker();
-  assert.deepEqual(plain(h.calls.sheets.at(-1).itemList), ['日行一善', '禅拍']);
-  h.calls.sheets.at(-1).success({ tapIndex: 0 });
-  assert.equal(h.storage.get('practiceRecordEntry'), 'kindness');
-  assert.deepEqual(plain(h.calls.switchTab), [{ url: '/pages/practices/practices' }]);
-  assert.equal(h.calls.sitting, 0);
-});
-
-test('both records screens open the kindness form when kindness is the first visible choice', () => {
-  for (const pageName of ['practices', 'practiceHistory']) {
+  test(`${pageName}: stale selections and closed pickers cannot open a form or navigate`, () => {
     const h = harness();
     h.preferences.saveHiddenTypes(['sitting', 'walking', 'instant', 'learning']);
-    const page = h.loadPage(pageName);
-    page.choosePractice();
-    assert.deepEqual(plain(h.calls.sheets.at(-1).itemList), ['日行一善', '禅拍']);
-    h.calls.sheets.at(-1).success({ tapIndex: 0 });
-    assert.deepEqual(h.calls.forms, ['kindness']);
+    const page = open(h, pageName);
+    assert.deepEqual(plain(page.data.entryOptions.map(item => item.type)), ['kindness', 'clapping', 'observation']);
+    h.preferences.saveHiddenTypes(['kindness']);
+    select(page, 'kindness');
+    select(page, 'clapping');
+    let stale = open(h, pageName);
+    h.changeAccount('owner-b');
+    select(stale, 'observation');
+    assert.match(h.calls.toast.at(-1).title, /账号已变化/);
+    stale = open(h, pageName);
+    h.changeAccount(undefined);
+    stale.openCustomPracticeEntry();
+    const closed = open(h, pageName);
+    closed.closeEntryPicker();
+    closed.openEntrySettings();
+    assert.deepEqual(h.calls.forms, []);
     assert.equal(h.calls.sitting, 0);
-    assert.equal(h.calls.switchTab.length, 0);
-  }
-});
+    assert.deepEqual(h.calls.switchTab, []);
+    assert.deepEqual(h.calls.navigateTo, []);
+    assert.equal(h.storage.has('practiceRecordEntry'), false);
+  });
+}
 
-test('the home entry does not navigate when its selected practice cannot be persisted', () => {
+test('unreadable account and failed home entry storage show a retry hint', () => {
   const h = harness();
-  h.preferences.saveHiddenTypes(['sitting', 'walking', 'instant', 'learning']);
+  h.readFailures.set('userOpenId', new Error('账号存储不可用'));
+  const page = open(h, 'practices');
+  assert.equal(page.data.showEntryPicker, false);
+  assert.match(h.calls.toast.at(-1).title, /重试/);
+  h.readFailures.clear();
   h.writeFailures.set('practiceRecordEntry', new Error('存储已满'));
-  const page = h.loadPage('index');
-  page.openPracticePicker();
-  assert.doesNotThrow(() => h.calls.sheets.at(-1).success({ tapIndex: 0 }));
-  assert.equal(h.storage.has('practiceRecordEntry'), false);
-  assert.equal(h.calls.switchTab.length, 0);
-  assert.ok(h.calls.toast.length);
+  select(open(h, 'index'), 'observation');
+  assert.match(h.calls.toast.at(-1).title, /重试/);
+  assert.deepEqual(h.calls.switchTab, []);
 });
 
-test('home defaults to a usable practice picker while an explicit false preference keeps it hidden', () => {
-  for (const initial of [false, undefined]) {
-    const h = harness({ recordsVisible: false });
-    if (initial === undefined) h.storage.delete('practice_records_visible_v1:account:owner-a');
-    const page = h.loadPage('index');
-    assert.equal(page.data.recordsVisible, true);
-    page.refreshRecordVisibility();
-    assert.equal(page.data.recordsVisible, initial !== false);
-    page.openPracticePicker();
-    assert.equal(h.entry.recordsVisible(), initial !== false);
-    assert.equal(h.calls.sheets.length, initial === false ? 0 : 1);
-    assert.equal(h.calls.modals.length, 0);
-    assertNoEntryAction(h);
-  }
-});
-
-test('home rereads record visibility before opening so a stale visible entry is inert', () => {
+test('the home entry respects the current record visibility preference', () => {
   const h = harness();
-  const page = h.loadPage('index');
-  page.refreshRecordVisibility();
-  assert.equal(page.data.recordsVisible, true);
+  const page = open(h, 'index');
+  assert.equal(page.data.showEntryPicker, true);
+  page.closeEntryPicker();
   h.preferences.saveRecordsVisible(false);
   page.openPracticePicker();
-  assert.equal(h.calls.sheets.length, 0);
-  assertNoEntryAction(h);
+  assert.equal(page.data.showEntryPicker, false);
+});
+
+test('personal options open their own entry form and late queries cannot repopulate a closed picker', async () => {
+  let finish;
+  let owner = { openid: 'owner-a', studentNumber: 'BJ1', bindingVersion: 'v1' };
+  const h = harness({ custom: { getOwner: () => owner, sameOwner: (a, b) => a === b,
+    list: (expected, status) => {
+      assert.equal(expected, owner);
+      assert.equal(status, 'active');
+      return new Promise(resolve => { finish = resolve; });
+    } } });
+  const result = [{ id: 7, name: '诵读', unit: '遍' }, { id: 9, name: '旧功课', archivedAt: '2026-01-01' }];
+  const page = open(h, 'index');
+  assert.equal(page.data.showEntryPicker, true);
+  assert.equal(page.data.entryLoading, true);
+  assert.deepEqual(plain(page.data.entryOptions), []);
+  finish(result);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.data.entryLoading, false);
+  assert.deepEqual(plain(page.data.entryOptions), [...plain(h.preferences.PRACTICES),
+    { type: 'custom-7', name: '诵读', mode: 'count', unit: '遍', practiceId: 7 }]);
+  select(page, 'custom-7');
+  assert.equal(page.data.showEntryPicker, false);
+  assert.deepEqual(plain(page.data.recordContext), { owner, practice: { id: 7, name: '诵读', mode: 'count', unit: '遍' } });
+  assert.equal(h.calls.navigateTo.length, 0);
+  page.closeRecordForm();
+  assert.equal(page.data.recordContext, null);
+  const changed = open(h, 'index');
+  finish(result);
+  await new Promise(resolve => setImmediate(resolve));
+  h.customApi.setPracticeVisible(owner, 7, false);
+  select(changed, 'custom-7');
+  assert.ok(!changed.data.recordContext);
+  const hidden = open(h, 'index');
+  finish(result);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(plain(hidden.data.entryOptions), plain(h.preferences.PRACTICES));
+  h.customApi.setPracticeVisible(owner, 7, true);
+  const stale = open(h, 'index');
+  finish(result);
+  await new Promise(resolve => setImmediate(resolve));
+  owner = { ...owner, bindingVersion: 'v2' };
+  select(stale, 'custom-7');
+  assert.ok(!stale.data.recordContext);
+  assert.equal(h.calls.navigateTo.length, 0);
+  const closed = open(h, 'practices');
+  closed.closeEntryPicker();
+  finish(result);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(plain(closed.data.entryOptions), []);
+});
+
+test('a warm picker shows both lists immediately, filters current preferences and keeps cached options when offline', async () => {
+  const owner = { openid: 'owner-a', studentNumber: 'BJ1', bindingVersion: 'v1' };
+  let cached = [{ id: 7, name: '诵读', unit: '遍' }, { id: 8, name: '读书', unit: '页' }];
+  let fail;
+  const h = harness({ custom: { getOwner: () => owner, getCachedActivePractices: () => cached,
+    list: () => new Promise((resolve, reject) => { fail = reject; }) } });
+  h.preferences.saveHiddenTypes(['sitting']);
+  h.customApi.setPracticeVisible(owner, 8, false);
+  const system = plain(h.preferences.getVisiblePractices());
+  const page = open(h, 'practices');
+  const combined = [...system, { type: 'custom-7', name: '诵读', mode: 'count', unit: '遍', practiceId: 7 }];
+  assert.deepEqual(plain(page.data.entryOptions), combined);
+  assert.equal(page.data.entryLoading, false);
+  fail(new Error('offline'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(plain(page.data.entryOptions), combined);
+  assert.match(page.data.entryHint, /上次/);
+  cached = [];
+  const empty = open(h, 'index');
+  assert.deepEqual(plain(empty.data.entryOptions), system);
+  assert.equal(empty.data.entryLoading, false);
+});
+
+test('a failed cold read releases system options and a revoked binding removes previously displayed personal options', async () => {
+  let owner = { openid: 'owner-a', studentNumber: 'BJ1', bindingVersion: 'v1' };
+  let cached = null, fail;
+  const h = harness({ custom: { getOwner: () => owner, getCachedActivePractices: () => cached,
+    list: () => new Promise((resolve, reject) => { fail = reject; }) } });
+  const cold = open(h, 'index');
+  fail(new Error('offline'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(cold.data.entryLoading, false);
+  assert.deepEqual(plain(cold.data.entryOptions), plain(h.preferences.PRACTICES));
+  assert.match(cold.data.entryHint, /重试/);
+  cached = [{ id: 7, name: '诵读', unit: '遍' }];
+  const revoked = open(h, 'practices');
+  assert.equal(revoked.data.entryOptions.at(-1).practiceId, 7);
+  cached = null;
+  fail(Object.assign(new Error('绑定已失效'), { code: 'BINDING_INVALID' }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(plain(revoked.data.entryOptions), plain(h.preferences.PRACTICES));
+  const changed = open(h, 'practices');
+  owner = { ...owner, bindingVersion: 'v2' };
+  fail(new Error('绑定已变化'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(changed.data.showEntryPicker, false);
+});
+
+test('recording picker switches to four columns above six distinct practices and keeps its scroll height in sync', () => {
+  const filename = path.join(miniprogramPath, 'components/practice-picker/practice-picker.js');
+  let definition;
+  vm.runInNewContext(fs.readFileSync(filename, 'utf8'), { Component(value) { definition = value; } }, { filename });
+  const picker = { data: {}, setData(patch) { Object.assign(this.data, patch); } };
+  const setOptions = (options, entry) => definition.observers['options, entry'].call(picker, options, entry);
+  const six = harness().preferences.PRACTICES.slice(0, 6);
+  const custom = { type: 'custom-7', name: '诵读', practiceId: 7, unit: '遍' };
+  setOptions([...six, six[0]], true);
+  assert.equal(picker.data.fourColumns, false);
+  assert.equal(picker.data.listHeight, 3 * 100 + 2 * 16);
+  setOptions([...six, custom], true);
+  assert.equal(picker.data.fourColumns, true);
+  assert.equal(picker.data.listHeight, 2 * 100 + 16);
+  assert.ok(picker.data.displayOptions.every(option => option.hint === ''));
+  setOptions([{ type: 'all' }, ...six, custom], false);
+  assert.equal(picker.data.fourColumns, false);
+  assert.equal(picker.data.listHeight, 5 * 132 + 4 * 16);
 });

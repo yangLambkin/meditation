@@ -1,0 +1,8 @@
+.detail-dialog .dialog-header, .detail-dialog .dialog-footer { flex-shrink: 0; }
+.detail-scroll { min-height: 0; flex-shrink: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.detail-amount { padding: 20rpx 0 4rpx; color: #a78a56; font-size: 64rpx; font-weight: 500; }
+.detail-unit { font-size: 27rpx; margin-left: 12rpx; }
+.detail-date { display: block; font-size: 24rpx; color: #99a1ae; margin-bottom: 28rpx; }
+.detail-section { margin-top: 30rpx; }
+.detail-text { display: block; white-space: pre-wrap; word-break: break-all; font-size: 27rpx; line-height: 1.8; color: #596273; }
+.muted { color: #a7afbb; }

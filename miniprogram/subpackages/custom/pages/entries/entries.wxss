@@ -1,0 +1,31 @@
+@import "../../common.wxss";
+@import "../../../../styles/recordList.wxss";
+@import "../../../../styles/practiceForm.wxss";
+@import "../../../../styles/practiceDetail.wxss";
+
+.heading-copy { flex: 1; min-width: 0; }
+.heading-copy .meta { margin-top: 6rpx; }
+.calendar-panel { padding: 24rpx; border-color: #e5d9c2; border-radius: 28rpx; }
+.calendar-heading { flex-wrap: wrap; margin-bottom: 16rpx; }
+.month { display: flex; align-items: center; gap: 14rpx; min-height: 64rpx; font-size: 30rpx; font-weight: 600; }
+.month-chevron { width: 13rpx; height: 13rpx; margin-top: -6rpx; border-right: 2rpx solid #99a1ae; border-bottom: 2rpx solid #99a1ae; transform: rotate(45deg); }
+.calendar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); text-align: center; }
+.week { margin-bottom: 14rpx; color: #8a795a; font-size: 24rpx; line-height: 36rpx; }
+button.day { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; min-width: 0; height: 112rpx; margin: 0; padding: 0; border-radius: 14rpx; background: transparent; }
+button.day-hover { background: #faf7f0; }
+.day-number { width: 54rpx; height: 54rpx; border-radius: 50%; color: #354152; font-size: 28rpx; font-weight: 500; line-height: 54rpx; }
+.done .day-number { background: #eee7d9; }
+.chosen .day-number { outline: 2rpx solid #b29764; outline-offset: 3rpx; }
+.today .day-number { box-shadow: inset 0 0 0 2rpx #b29764; font-weight: 700; }
+.future .day-number { color: #cbbda3; }
+.day-value { max-width: 100%; min-height: 28rpx; margin-top: 4rpx; overflow: hidden; color: #9c8050; font-size: 21rpx; font-weight: 400; line-height: 28rpx; white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.section { flex-wrap: wrap; margin: 32rpx 0 16rpx; }
+.record-heading, .record-quantity { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8rpx; }
+.record-panel { margin: 0; padding: 22rpx 24rpx; border-radius: 20rpx; }
+.record-info { flex-wrap: wrap; }
+.record-time { color: #7a8493; font-size: 24rpx; line-height: 1.6; }
+.amount { color: #9c8050; font-size: 31rpx; font-weight: 500; }
+.unit { color: #99a1ae; font-size: 21rpx; }
+.body { display: block; margin-top: 12rpx; color: #596273; font-size: 28rpx; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.record-actions { justify-content: flex-end; margin-top: 16rpx; padding-top: 8rpx; border-top: 1rpx solid #f0f2f5; }
+.pager { margin-top: 28rpx; }

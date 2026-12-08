@@ -53,7 +53,11 @@ function harness(data) {
   const managerModule = { exports: {} };
   vm.runInNewContext(managerSource, {
     module: managerModule, wx, console: { error() {}, warn() {} },
-    require(name) { assert.equal(name, './teamGateway.js'); return observedGateway; }
+    require(name) {
+      if (name === './practicePreferences.js') return require('../miniprogram/utils/practicePreferences.js');
+      assert.equal(name, './teamGateway.js');
+      return observedGateway;
+    }
   });
   return { manager: managerModule.exports, storage, confirmations, cacheWrites, directCalls, getOwner: () => owner };
 }

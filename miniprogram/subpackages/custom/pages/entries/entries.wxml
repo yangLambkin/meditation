@@ -1,0 +1,68 @@
+<view class="page">
+  <view class="heading">
+    <view class="heading-copy">
+      <view class="title-line">
+        <text class="title">{{practice ? practice.name : '自定义功课记录'}}</text>
+        <text wx:if="{{practice && practice.archivedAt}}" class="archive-tag">已归档</text>
+      </view>
+      <text wx:if="{{practice}}" class="meta">累计 {{practice.totalValue}} {{practice.unit || '条'}} · {{practice.activeDays}} 天</text>
+    </view>
+    <button wx:if="{{practice && !practice.archivedAt}}" bindtap="openEditor" class="weui-btn meditation-btn primary" hover-class="weui-btn_active" disabled="{{busy || pendingAction || pendingReadFailed}}">
+      <text class="meditation-btn-text">记一笔</text>
+    </button>
+  </view>
+  <include src="../../status.wxml" />
+  <block wx:if="{{practice}}">
+    <view class="panel calendar-panel">
+      <view class="row calendar-heading">
+        <picker mode="date" fields="month" value="{{month}}" end="{{today}}" bindchange="changeMonth" disabled="{{busy}}" aria-label="选择月份">
+          <view class="month"><text>{{month}}</text><view class="month-chevron" aria-hidden="true"></view></view>
+        </picker>
+        <text wx:if="{{monthSummary}}" class="meta">本月 {{monthSummary.totalValue}} {{practice.unit || '条'}}</text>
+      </view>
+      <view class="calendar">
+        <text wx:for="{{weekdays}}" wx:key="*this" class="week">周{{item}}</text>
+        <block wx:for="{{days}}" wx:key="key">
+          <button wx:if="{{item.date}}" class="day {{item.value ? 'done' : ''}} {{date === item.date ? 'chosen' : ''}} {{item.date === today ? 'today' : ''}} {{item.future ? 'future' : ''}}"
+            data-date="{{item.date}}" bindtap="selectDay" disabled="{{item.future || busy}}" hover-class="day-hover"
+            aria-label="{{item.date + (item.future ? '，尚未到来' : '，' + item.value + (practice.unit || '条'))}}">
+            <text class="day-number">{{item.day}}</text>
+            <text class="day-value">{{item.value ? '+' + item.value : ''}}</text>
+          </button>
+          <view wx:else></view>
+        </block>
+      </view>
+    </view>
+
+    <view class="row section">
+      <view class="record-heading"><text class="name">{{date || '本月'}}记录</text><text class="meta">{{total}} 条</text></view>
+      <button wx:if="{{date}}" class="link" bindtap="selectDay" disabled="{{busy}}">查看整月</button>
+    </view>
+    <view wx:if="{{records.length}}" class="practice-record-list">
+      <view wx:for="{{records}}" wx:key="id" class="panel record-panel" bindtap="openDetail" data-id="{{item.id}}"
+        aria-role="button" aria-label="{{practice.name + '，' + item.occurredAt + '，点击查看详情'}}">
+        <view class="row record-info">
+          <text class="record-time">{{item.occurredAt}}</text>
+          <view wx:if="{{practice.mode === 'count'}}" class="record-quantity">
+            <text class="amount">{{item.amount}}</text><text class="unit">{{practice.unit}}</text>
+          </view>
+        </view>
+        <text wx:if="{{item.body}}" class="body" selectable="true">{{item.body}}</text>
+        <view class="actions record-actions">
+          <button class="link" catchtap="openEditor" data-id="{{item.id}}" disabled="{{busy || pendingAction || pendingReadFailed}}">更正</button>
+          <button class="danger" catchtap="deleteEntry" data-id="{{item.id}}" disabled="{{busy || pendingAction || pendingReadFailed}}">删除</button>
+        </view>
+      </view>
+    </view>
+    <text wx:if="{{!records.length && !readError}}" class="empty">{{loading ? '正在读取…' : '这段时间还没有记录'}}</text>
+    <view wx:if="{{pages > 1}}" class="row pager">
+      <button class="secondary" bindtap="changePage" data-delta="-1" disabled="{{page <= 1 || loading || busy}}">上一页</button>
+      <text class="meta">{{page}} / {{pages}}</text>
+      <button class="secondary" bindtap="changePage" data-delta="1" disabled="{{page >= pages || loading || busy}}">下一页</button>
+    </view>
+  </block>
+  <text wx:elif="{{loading}}" class="empty">正在读取功课…</text>
+</view>
+<include src="../../../../templates/practiceDetail.wxml" />
+<custom-record-form wx:if="{{recordContext}}" context="{{recordContext}}" bindclose="closeRecordForm"
+  bindsaved="onRecordSaved" bindinvalidbinding="onRecordInvalidBinding" />

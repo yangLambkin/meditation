@@ -4,7 +4,7 @@ const teamManager = require('../../../../utils/teamManager.js');
 const { uploadTeamIcon, isDataTeamIcon } = require('../../../../utils/teamGateway.js');
 const contentSec = require('../../../../utils/contentSec.js');
 const { PRACTICES } = require('../../../../utils/practicePreferences.js');
-const { practiceDraft, selectionOptions, practiceCards, stablePracticeOrder } = require('../../../../utils/teamPracticeSelection.js');
+const { maxGoal, practiceDraft, selectionOptions, practiceCards, stablePracticeOrder } = require('../../../../utils/teamPracticeSelection.js');
 
 // 练习日按北京时间 02:00 切换，与全应用业务日期保持一致。
 function currentPracticeDay() {
@@ -273,12 +273,12 @@ Page({
     if (!Number.isInteger(index) || !PRACTICES[index]) return;
     const practice = PRACTICES[index];
     if (practice.type === this.data.practiceType) return;
-    const isCount = practice.type === 'instant' || practice.type === 'kindness';
+    const draft = practiceDraft({ practiceType: practice.type });
     this.setData({ practiceType: practice.type, practiceTypeIndex: index, practiceUnit: practice.unit,
       additionalPractices: this.data.additionalPractices.filter(item => item.practiceType !== practice.type),
       additionalPracticeOptions: PRACTICES.filter(item => item.type !== practice.type).map(item => ({ ...item, selected: this.data.additionalPractices.some(row => row.practiceType === item.type) })),
-      maxDailyGoal: practice.type === 'instant' ? 1000000 : practice.type === 'kindness' ? 100000 : 1440,
-      dailyGoalMinutes: '', dailyGoalPresets: isCount ? [1, 3, 10] : [20, 30, 60] });
+      maxDailyGoal: draft.maxGoal,
+      dailyGoalMinutes: '', dailyGoalPresets: draft.presets });
   },
 
   toggleAdditionalPractice(e) {
@@ -292,7 +292,7 @@ Page({
     if (old) this._practiceDraftCache[type] = { ...old };
     const next = old ? rows.filter(item => item.practiceType !== type)
       : [...rows, this._practiceDraftCache[type] || { practiceType: type, name: config.name, unit: config.unit, practiceStartDate: '', dailyGoalMinutes: '',
-        maxGoal: type === 'instant' ? 1000000 : type === 'kindness' ? 100000 : 1440 }];
+        maxGoal: maxGoal(type) }];
     this.setData({ additionalPractices: next, additionalPracticeOptions: PRACTICES.filter(item => item.type !== this.data.practiceType)
       .map(item => ({ ...item, selected: next.some(row => row.practiceType === item.type) })) });
   },
@@ -400,11 +400,11 @@ Page({
       this.showCreatePracticeError(teamInfo.practiceType, '请选择不晚于当前练习日的有效日期');
       return;
     }
-    const maxGoal = teamInfo.practiceType === 'instant' ? 1000000 : teamInfo.practiceType === 'kindness' ? 100000 : 1440;
+    const maximum = maxGoal(teamInfo.practiceType);
     if (rawGoal !== null &&
         ((typeof rawGoal !== 'number' && (typeof rawGoal !== 'string' || !/^\d+$/.test(rawGoal.trim()))) ||
-        !Number.isInteger(teamInfo.dailyGoalMinutes) || teamInfo.dailyGoalMinutes < 1 || teamInfo.dailyGoalMinutes > maxGoal)) {
-      this.showCreatePracticeError(teamInfo.practiceType, `每日目标须为1至${maxGoal}的整数`);
+        !Number.isInteger(teamInfo.dailyGoalMinutes) || teamInfo.dailyGoalMinutes < 1 || teamInfo.dailyGoalMinutes > maximum)) {
+      this.showCreatePracticeError(teamInfo.practiceType, `每日目标须为1至${maximum}的整数`);
       return;
     }
 
@@ -413,7 +413,7 @@ Page({
       for (const item of this.data.additionalPractices) {
         const start = item.rulesEnabled === false ? null : optionalRuleValue(item.practiceStartDate);
         const goal = item.rulesEnabled === false ? null : optionalRuleValue(item.dailyGoalMinutes);
-        const max = item.practiceType === 'instant' ? 1000000 : item.practiceType === 'kindness' ? 100000 : 1440;
+        const max = maxGoal(item.practiceType);
         if (!PRACTICES.some(config => config.type === item.practiceType) || practices.some(row => row.practiceType === item.practiceType) ||
             start !== null && (!isCalendarDate(start) || start > today) ||
             goal !== null && (!/^\d+$/.test(String(goal)) || !Number.isSafeInteger(Number(goal)) || Number(goal) < 1 || Number(goal) > max)) {

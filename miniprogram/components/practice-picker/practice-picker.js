@@ -1,5 +1,7 @@
 function optionHint(option) {
+  if (option.practiceId) return `自定义 · 按${option.unit}记录`
   if (option.type === 'all') return '包含已隐藏功课的历史记录'
+  if (option.type === 'observation') return '每条记录一则观察'
   if (option.type === 'kindness') return '善行记录'
   if (option.unit === '分钟') return '按分钟'
   if (option.unit === '次') return '按次数'
@@ -9,6 +11,8 @@ function optionHint(option) {
 
 Component({
   properties: {
+    entry: { type: Boolean, value: false },
+    loading: { type: Boolean, value: false },
     visible: { type: Boolean, value: false },
     options: { type: Array, value: [] },
     selectedType: { type: String, value: '' },
@@ -19,11 +23,12 @@ Component({
   data: {
     displayOptions: [],
     hasPracticeOptions: false,
+    fourColumns: false,
     listHeight: 200
   },
 
   observers: {
-    options(options) {
+    'options, entry'(options, entry) {
       const seen = new Set()
       const normalizedOptions = (Array.isArray(options) ? options : [])
         .filter(option => {
@@ -34,17 +39,20 @@ Component({
         .map(option => ({
           type: option.type,
           name: option.name || '功课',
-          hint: optionHint(option)
+          hint: entry ? '' : optionHint(option)
         }))
       const displayOptions = normalizedOptions.filter(option => option.type === 'all')
         .concat(normalizedOptions.filter(option => option.type !== 'all'))
       const practiceCount = displayOptions.filter(option => option.type !== 'all').length
       const allCount = displayOptions.length - practiceCount
-      const rows = Math.ceil(practiceCount / 2) + allCount
+      const fourColumns = entry && practiceCount > 6
+      const rows = Math.ceil(practiceCount / (fourColumns ? 4 : 2)) + allCount
+      const rowHeight = entry ? 100 : 132
       this.setData({
         displayOptions,
         hasPracticeOptions: practiceCount > 0,
-        listHeight: rows * 132 + Math.max(0, rows - 1) * 16 + (practiceCount ? 0 : 200)
+        fourColumns,
+        listHeight: rows * rowHeight + Math.max(0, rows - 1) * 16 + (practiceCount ? 0 : 200)
       })
     }
   },
@@ -61,6 +69,10 @@ Component({
 
     onClose() {
       if (this.properties.visible) this.triggerEvent('close', {})
+    },
+
+    onCustom() {
+      if (this.properties.visible && this.properties.entry) this.triggerEvent('custom', {})
     },
 
     onSettings() {

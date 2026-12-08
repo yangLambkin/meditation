@@ -85,7 +85,7 @@ module.exports = {
   summary: params => request('/api/openapi/practices/summary' + queryString(params)),
   list: (type, params) => request(recordPath(type) + queryString(params)),
   create: (type, payload, requestId, owner) => request(recordPath(type), { method: 'POST', payload, requestId, owner }),
-  update: (type, id, payload, requestId, owner) => request(`${recordPath(type)}/${encodeURIComponent(id)}`, { method: 'PATCH', payload, requestId, owner }),
+  update: (type, id, payload, requestId, owner) => request(`${recordPath(type)}/${encodeURIComponent(id)}`, { method: 'PUT', payload, requestId, owner }),
   remove: (type, id, requestId, owner) => request(`${recordPath(type)}/${encodeURIComponent(id)}`, { method: 'DELETE', requestId, owner }),
   mirror: (sourceId, operation, payload, requestId, owner) => request(`/api/openapi/practices/sitting/sources/meditation/${encodeURIComponent(sourceId)}`,
     { method: operation === 'delete' ? 'DELETE' : 'PUT', payload, requestId, owner, mirror: true })

@@ -545,9 +545,9 @@ test('loading the page resets the practice rules toggle and drafts', () => {
   assert.equal(page.data.dailyGoalMinutes, '');
 });
 
-test('team practice type selects the tag and matching goal units for all six practices', async () => {
+test('team practice type selects the tag and matching goal units for all seven practices', async () => {
   const types = [['sitting', '分钟', 1440], ['walking', '分钟', 1440], ['instant', '次', 1000000],
-    ['learning', '分钟', 1440], ['kindness', '件', 100000], ['clapping', '分钟', 1440]];
+    ['learning', '分钟', 1440], ['kindness', '件', 100000], ['clapping', '分钟', 1440], ['observation', '条', 1000000]];
   for (const [index, [type, unit, maximum]] of types.entries()) {
     const { page, calls } = createPage();
     page.onPracticeTypeChange({ detail: { value: String(index) } });

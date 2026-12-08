@@ -1,0 +1,2 @@
+<practice-picker wx:if="{{showEntryPicker}}" visible="{{true}}" entry="{{true}}" loading="{{entryLoading}}" options="{{entryOptions}}" title="记录功课" subtitle="{{entryHint}}" bindselect="selectPracticeEntry" bindclose="closeEntryPicker" bindcustom="openCustomPracticeEntry" bindsettings="openEntrySettings" />
+<custom-record-form wx:if="{{recordContext}}" context="{{recordContext}}" bindclose="closeRecordForm" bindsaved="onRecordSaved" bindinvalidbinding="onRecordInvalidBinding" />

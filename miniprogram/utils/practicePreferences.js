@@ -8,7 +8,8 @@ const PRACTICES = Object.freeze([
   { type: 'instant', name: '即刻觉察', unit: '次' },
   { type: 'learning', name: '熏习', unit: '分钟' },
   { type: 'kindness', name: '日行一善', unit: '件' },
-  { type: 'clapping', name: '禅拍', unit: '分钟' }
+  { type: 'clapping', name: '禅拍', unit: '分钟' },
+  { type: 'observation', name: '我看见', unit: '条' }
 ].map(item => Object.freeze(item)));
 
 function currentAccountKey(prefix = STORAGE_PREFIX) {

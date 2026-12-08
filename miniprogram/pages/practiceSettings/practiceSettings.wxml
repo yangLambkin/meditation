@@ -13,8 +13,16 @@
   </view>
   <text wx:if="{{entries.length && !recordsVisible}}" class="settings-hint">记录入口已隐藏，以下功课选择会保留，重新开启后继续使用。</text>
 
+  <navigator class="settings-card custom-settings-entry" url="/subpackages/custom/pages/practices/practices">
+    <view class="entry-copy">
+      <text class="entry-name">我的自定义功课</text>
+      <text class="entry-description">新建、归档，选择在记录页显示的功课。</text>
+    </view>
+    <image class="entry-chevron" src="/images/icons/chevron-right.svg" mode="aspectFit" aria-hidden="true" />
+  </navigator>
+
   <view wx:if="{{entries.length}}" class="settings-card">
-    <view class="settings-card-heading"><text>显示的功课</text><text class="settings-count">{{visibleCount}} / {{entries.length}}</text></view>
+    <view class="settings-card-heading"><text>系统功课</text><text class="settings-count">已显示 {{visibleCount}} / {{entries.length}}</text></view>
     <view class="entry-row" wx:for="{{entries}}" wx:key="type">
       <text class="entry-name">{{item.name}}</text>
       <switch color="#b29764" checked="{{item.visible}}" data-type="{{item.type}}" bindchange="onEntryChange" aria-label="{{'显示' + item.name + '入口'}}" />
@@ -24,8 +32,8 @@
 
   <block wx:if="{{entries.length}}">
     <text class="settings-hint">关闭后，会从功课录入选项、类型筛选及当日统计中隐藏。已有记录、月度及累计统计仍可在「全部功课」中查看。</text>
-    <text wx:if="{{!visibleCount}}" class="settings-empty-hint">当前已隐藏全部入口，可随时重新开启。</text>
-    <button class="restore-button {{!hiddenCount ? 'restore-disabled' : ''}}" bindtap="restoreAll" disabled="{{!hiddenCount}}">显示全部功课</button>
+    <text wx:if="{{!visibleCount}}" class="settings-empty-hint">系统功课已全部隐藏，可随时重新开启。</text>
+    <button class="restore-button {{!hiddenCount ? 'restore-disabled' : ''}}" bindtap="restoreAll" disabled="{{!hiddenCount}}">显示全部系统功课</button>
     <text class="settings-footnote">修改后立即生效，设置按账号保存在当前设备。</text>
   </block>
 </view>

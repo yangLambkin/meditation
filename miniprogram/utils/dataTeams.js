@@ -3,7 +3,8 @@ const authDefault = require('./practiceAuth.js');
 
 const PREFIX = 'bijing_';
 const MEMBER_PREFIX = 'bijing_member_';
-const TYPES = { sitting: '静坐觉察', walking: '走路觉察', instant: '即刻觉察', learning: '熏习', kindness: '日行一善', clapping: '禅拍' };
+const { PRACTICES } = require('./practicePreferences.js');
+const TYPES = new Map(PRACTICES.map(practice => [practice.type, practice]));
 const idOf = value => {
   if (!Number.isSafeInteger(Number(value)) || !/^[1-9]\d*$/.test(String(value))) throw new Error('必经团队编号无效');
   return Number(value);
@@ -112,15 +113,15 @@ function createDataTeams({ auth = authDefault, config = configDefault, wxApi = (
   }
   function practicesOf(value) {
     const list = value.practices === undefined ? [value] : value.practices;
-    if (!Array.isArray(list) || list.length < 1 || list.length > 6 ||
-        list.some(item => !item || !TYPES[item.practiceType]) || new Set(list.map(item => item.practiceType)).size !== list.length ||
+    if (!Array.isArray(list) || list.length < 1 || list.length > TYPES.size ||
+        list.some(item => !item || !TYPES.has(item.practiceType)) || new Set(list.map(item => item.practiceType)).size !== list.length ||
         list[0].practiceType !== value.practiceType) throw new Error('团队功课类型异常');
     return list.map(item => ({ ...settings({ dayBoundaryHour: 2, ...item }), practiceType: item.practiceType,
-      practiceTypeName: TYPES[item.practiceType], unit: item.unit || ({ instant: '次', kindness: '件' }[item.practiceType] || '分钟') }));
+      practiceTypeName: TYPES.get(item.practiceType).name, unit: item.unit || TYPES.get(item.practiceType).unit }));
   }
   function inputPractices(list) {
-    if (!Array.isArray(list) || !list.length || list.length > 6 ||
-        list.some(item => !item || !TYPES[item.practiceType]) || new Set(list.map(item => item.practiceType)).size !== list.length) throw new Error('请选择1至6项不同的功课');
+    if (!Array.isArray(list) || !list.length || list.length > TYPES.size ||
+        list.some(item => !item || !TYPES.has(item.practiceType)) || new Set(list.map(item => item.practiceType)).size !== list.length) throw new Error(`请选择1至${TYPES.size}项不同的功课`);
     return list.map(item => ({ practiceType: item.practiceType, practiceStartDate: item.practiceStartDate ?? null,
       dailyGoal: item.dailyGoal === undefined ? item.dailyGoalMinutes ?? null : item.dailyGoal }));
   }
@@ -142,14 +143,14 @@ function createDataTeams({ auth = authDefault, config = configDefault, wxApi = (
         explicit && value.practiceType !== practice.practiceType) throw new Error('团队服务未确认所选功课，请刷新后重试');
   }
   function normalize(value, actor, roster) {
-    if (!TYPES[value.practiceType]) throw new Error('团队功课类型异常');
+    if (!TYPES.has(value.practiceType)) throw new Error('团队功课类型异常');
     const practices = practicesOf(value);
     const creator = value.leaderMemberId ? memberKey(value.leaderMemberId, actor) : undefined;
     const own = actor && value.myRole ? actor.openid : null;
     const members = roster ? roster.map(item => memberKey(item.memberId, actor)) : [...new Set([creator, own].filter(Boolean))];
     return { _id: teamId(value.id), cloudId: teamId(value.id), source: 'bijing', name: value.name,
       description: value.description || '', icon: displayUrl(value.iconUrl), iconUrl: value.iconUrl || '',
-      practiceType: value.practiceType, practices, practiceTypeName: TYPES[value.practiceType], tags: practices.map(item => item.practiceTypeName), unit: value.unit,
+      practiceType: value.practiceType, practices, practiceTypeName: TYPES.get(value.practiceType).name, tags: practices.map(item => item.practiceTypeName), unit: value.unit,
       creator, creatorName: value.leaderName || '匿名用户', members, memberCount: value.memberCount,
       deputyLeaders: roster ? roster.filter(item => item.role === 'deputy').map(item => memberKey(item.memberId, actor))
         : value.myRole === 'deputy' && actor ? [actor.openid] : [],

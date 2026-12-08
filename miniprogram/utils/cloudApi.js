@@ -67,8 +67,11 @@ const cloudApi = {
     const practiceContext = sourceVerification ? null : beginPracticeObservation(functionName, data);
     const isUpload = data && ((functionName === 'meditationManager' && data.type === 'recordMeditation') ||
       (functionName === 'contentSecCheck' && data.type === 'text' && options.isUpload === true));
-    const timeoutMs = isUpload ? UPLOAD_TIMEOUT_MS : CLOUD_REQUEST_TIMEOUT_MS;
+    const isCustomPractice = functionName === 'bijingSync' && data && data.type === 'customPractices';
+    // Leave time for the cloud binding checks around the 10s OpenAPI request.
+    const timeoutMs = isCustomPractice ? 20000 : isUpload ? UPLOAD_TIMEOUT_MS : CLOUD_REQUEST_TIMEOUT_MS;
     const needsTimeout = data && (
+      isCustomPractice ||
       (functionName === 'contentSecCheck' && data.type === 'text') ||
       (functionName === 'meditationManager' && ['recordMeditation', 'editMeditationRecord', 'getAllRecords', 'getUserStats'].includes(data.type))
     );

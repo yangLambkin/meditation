@@ -3307,7 +3307,7 @@ test('repeated homework reminder refreshes keep progress rows flat instead of ne
 });
 
 test('large team progress updates stay below the bridge payload limit and replace shortened snapshots completely', async () => {
-  const types = ['sitting', 'kindness', 'walking', 'instant', 'learning', 'clapping'];
+  const types = ['sitting', 'kindness', 'walking', 'instant', 'learning', 'clapping', 'observation'];
   let memberCount = 500;
   const profiles = Array.from({ length: memberCount }, (_, index) => ({
     openid: index === 0 ? 'owner' : `bijing_member_${100000 + index}`,
@@ -3320,7 +3320,7 @@ test('large team progress updates stay below the bridge payload limit and replac
   currentTeam.practices = types.map(practiceType => ({ practiceType,
     practiceStartDate: '2026-09-01', effectivePracticeStartDate: '2026-09-01',
     dailyGoalMinutes: practiceType === 'kindness' ? 1 : practiceType === 'instant' ? 10 : 20,
-    unit: practiceType === 'kindness' ? '件' : practiceType === 'instant' ? '次' : '分钟' }));
+    unit: ({ kindness: '件', instant: '次', observation: '条' })[practiceType] || '分钟' }));
   function currentReport(practiceType) {
     const settings = currentTeam.practices.find(item => item.practiceType === practiceType);
     const current = combinedReportFor(practiceType === 'kindness' ? 'kindness' : 'sitting');
@@ -3344,15 +3344,15 @@ test('large team progress updates stay below the bridge payload limit and replac
   } });
   assert.equal(page.data.reportError, '');
   assert.equal(page.data.teamMembers.length, 500);
-  assert.equal(page.data.practiceReports.length, 6);
+  assert.equal(page.data.practiceReports.length, types.length);
   assert.equal(page.data.practiceReports.every(item => item.report.members.length === 500 && item.historyMembers.length === 500), true);
   page.changeTodayFilter(event('filter', 'all'));
   assert.equal(page.data.todayMembers.length, 500);
-  assert.equal(page.data.todayMembers.every(item => item.practices.length === 6), true);
+  assert.equal(page.data.todayMembers.every(item => item.practices.length === types.length), true);
   for (let refresh = 0; refresh < 2; refresh++) {
     await page.showReminderList();
     assert.equal(page.data.reminderDialogOpen, true);
-    assert.equal(calls.reminderImages.at(-1).members.every(item => item.practices.length === 6 &&
+    assert.equal(calls.reminderImages.at(-1).members.every(item => item.practices.length === types.length &&
       item.practices.every(practice => !Object.hasOwn(practice, 'practices'))), true);
     page.closeReminderDialog();
   }
@@ -3369,7 +3369,7 @@ test('large team progress updates stay below the bridge payload limit and replac
   assert.equal(page.data.report.members.length, 100);
   assert.equal(page.data.practiceReports.every(item => item.report.members.length === 100 &&
     item.members.length === 100 && item.historyMembers.length === 100), true);
-  assert.equal(page.data.todayMembers.every(item => item.practices.length === 6), true);
+  assert.equal(page.data.todayMembers.every(item => item.practices.length === types.length), true);
   const maxPayloadBytes = page.dataUpdates.reduce((max, update) => Math.max(max, Buffer.byteLength(JSON.stringify(update), 'utf8')), 0);
   assert.ok(maxPayloadBytes < 1024 * 1024, `largest setData payload was ${maxPayloadBytes} bytes`);
 });

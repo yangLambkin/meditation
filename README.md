@@ -29,7 +29,7 @@ npm run test:admin
 
 | 路径 | 用途 |
 | --- | --- |
-| `miniprogram/pages/`、`miniprogram/subpackages/team/` | 页面与团队分包 |
+| `miniprogram/pages/`、`miniprogram/subpackages/` | 主包页面、团队和个人自定义功课分包 |
 | `miniprogram/components/`、`utils/`、`styles/`、`templates/` | 组件、业务逻辑、样式与模板（均位于 `miniprogram/` 下） |
 | `cloudfunctions/` | 独立部署的微信云函数 |
 | `shared/` | 云函数共用逻辑的源文件；部署目录保留副本 |

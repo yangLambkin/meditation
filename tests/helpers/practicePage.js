@@ -11,14 +11,14 @@ function deferred() {
   return { promise, resolve, reject };
 }
 function failure(code, message) { return Object.assign(new Error(message), { code }); }
-function createPage({ feed, summary, flush, enabled = true, enqueue, hiddenTypes = [], queueFactory,
+function createPage({ feed, summary, customList, flush, enabled = true, enqueue, hiddenTypes, initialStorage = {}, queueFactory,
   sittingSource, resolveSitting, readReflection, updateCheckin, deleteCheckin, checkText, mirrorResume,
   screen = 'history', loadOptions = {}, shareMenuAvailable = true, now: initialNow = '2026-10-31T12:30:37+08:00' } = {}) {
   let now = Date.parse(initialNow);
   let owner = { openid: 'oz-owner', studentNumber: '001', bindingVersion: 'v1' };
-  const tasks = [], calls = { feed: [], summary: [], enqueue: [], flush: [], toast: [], navigation: [], switchTab: [], modal: [], shareMenu: [], mirrorResume: 0,
+  const tasks = [], calls = { feed: [], summary: [], customList: [], enqueue: [], flush: [], toast: [], navigation: [], switchTab: [], modal: [], shareMenu: [], mirrorResume: 0,
     sourceResolve: [], reflection: [], updateCheckin: [], deleteCheckin: [], contentCheck: [] };
-  const storage = { userOpenId: owner.openid };
+  const storage = { userOpenId: owner.openid, ...structuredClone(initialStorage) };
   const subscribers = new Set();
   class Clock extends Date {
     constructor(...args) { super(...(args.length ? args : [now])); }
@@ -66,9 +66,15 @@ function createPage({ feed, summary, flush, enabled = true, enqueue, hiddenTypes
     module: preferencesModule, exports: preferencesModule.exports, wx, console
   }, { filename: preferencesPath });
   const preferences = preferencesModule.exports;
-  preferences.saveHiddenTypes(hiddenTypes);
-  const modules = { 'practiceApi.js': api, 'practiceQueue.js': queue,
-    'practiceEntry.js': { openSettings: () => wx.navigateTo({ url: '/pages/practiceSettings/practiceSettings' }) },
+  if (hiddenTypes) preferences.saveHiddenTypes(hiddenTypes);
+  const modules = { 'practiceQueue.js': queue,
+    'cloudApi.js': { async callCloudFunction(name, data) {
+      assert.equal(name, 'bijingSync');
+      assert.equal(data.action, 'list');
+      const status = data.query.status;
+      calls.customList.push({ owner: plain(owner), status });
+      return { result: { success: true, data: customList ? await customList(owner, status) : [] } };
+    } },
     'practicePreferences.js': preferences,
     'practiceAuth.js': { getOwner: () => owner, authorize: async () => owner },
     'practiceMirror.js': { resume: async () => { calls.mirrorResume++; if (mirrorResume) return mirrorResume(); } },
@@ -103,20 +109,23 @@ function createPage({ feed, summary, flush, enabled = true, enqueue, hiddenTypes
       return checkText ? checkText(...args) : true;
     } },
     'practiceConfig.js': { practicesEnabled: enabled } };
-  function loadDateModule(name) {
+  function loadUtil(name) {
     if (modules[name]) return modules[name];
-    assert.ok(['practiceDay.js', 'dateUtil.js'].includes(name), name);
-    const dateModule = { exports: {} };
-    const dateModulePath = path.join(__dirname, '../../miniprogram/utils', name);
-    vm.runInNewContext(fs.readFileSync(dateModulePath, 'utf8'), {
-      module: dateModule, exports: dateModule.exports, Date: Clock,
+    assert.ok(['practiceDay.js', 'dateUtil.js', 'practiceApi.js', 'customPracticeApi.js', 'practiceEntry.js'].includes(name), name);
+    const util = { exports: {} };
+    const utilPath = path.join(__dirname, '../../miniprogram/utils', name);
+    vm.runInNewContext(fs.readFileSync(utilPath, 'utf8'), {
+      module: util, exports: util.exports, Date: Clock, wx, console,
       setTimeout: setTimer, clearTimeout: clearTimer,
-      require: dependency => loadDateModule(path.basename(dependency))
-    }, { filename: dateModulePath });
-    modules[name] = dateModule.exports;
-    return dateModule.exports;
+      require: dependency => loadUtil(path.basename(dependency))
+    }, { filename: utilPath });
+    modules[name] = util.exports;
+    return util.exports;
   }
-  loadDateModule('practiceDay.js');
+  loadUtil('practiceDay.js');
+  Object.assign(loadUtil('practiceApi.js'), api);
+  const customApi = loadUtil('customPracticeApi.js');
+  loadUtil('practiceEntry.js');
   if (queueFactory) {
     queue = queueFactory({ wx, api, auth: modules['practiceAuth.js'], config: modules['practiceConfig.js'], Clock });
     modules['practiceQueue.js'] = queue;
@@ -131,7 +140,7 @@ function createPage({ feed, summary, flush, enabled = true, enqueue, hiddenTypes
   definition = pageModule.exports(screen);
   const page = { ...definition, data: structuredClone(definition.data), setData(data) { Object.assign(this.data, data); } };
   page.onLoad(loadOptions);
-  return { page, calls, tasks, storage, subscribers, queue, preferences,
+  return { page, calls, tasks, storage, subscribers, queue, preferences, customApi,
     changeOwner(value) { owner = value; storage.userOpenId = value && value.openid; },
     advance(milliseconds) { now += milliseconds; },
     runDueTimers() {

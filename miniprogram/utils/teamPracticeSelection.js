@@ -1,6 +1,9 @@
 const { PRACTICES } = require('./practicePreferences.js');
 
-const maxGoal = type => type === 'instant' ? 1000000 : type === 'kindness' ? 100000 : 1440;
+function maxGoal(type) {
+  if (type === 'instant' || type === 'observation') return 1000000;
+  return type === 'kindness' ? 100000 : 1440;
+}
 
 // Form drafts retain their raw values even when rules are disabled or a choice is deselected.
 function practiceDraft(value) {
@@ -10,7 +13,7 @@ function practiceDraft(value) {
   const goal = value.dailyGoalMinutes == null ? '' : String(value.dailyGoalMinutes);
   return { ...config, practiceType: config.type, practiceStartDate: start, dailyGoalMinutes: goal,
     rulesEnabled: typeof value.rulesEnabled === 'boolean' ? value.rulesEnabled : Boolean(start || goal !== ''),
-    maxGoal: maxGoal(config.type), presets: ['instant', 'kindness'].includes(config.type) ? [1, 3, 10] : [20, 30, 60] };
+    maxGoal: maxGoal(config.type), presets: config.unit !== '分钟' ? [1, 3, 10] : [20, 30, 60] };
 }
 
 function selectionOptions(drafts, lockedTypes = []) {
@@ -36,4 +39,4 @@ function stablePracticeOrder(drafts, ranks, keepFirst = true) {
   return keepFirst ? [drafts[0], ...sorted] : sorted;
 }
 
-module.exports = { practiceDraft, selectionOptions, practiceCards, stablePracticeOrder };
+module.exports = { maxGoal, practiceDraft, selectionOptions, practiceCards, stablePracticeOrder };

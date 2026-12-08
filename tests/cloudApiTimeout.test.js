@@ -119,6 +119,15 @@ for (const [name, type] of [
   });
 }
 
+test('custom practice calls release an unanswered cloud request after its upstream deadline', async () => {
+  const app = harness();
+  const pending = app.api.callCloudFunction('bijingSync', { type: 'customPractices' });
+  const rejection = assert.rejects(pending, error => error.code === 'CLOUD_TIMEOUT');
+  await app.advance(20000);
+  await rejection;
+  assert.equal(app.timers.size, 0);
+});
+
 test('a timely success clears its timer and cannot be replaced by a later failure', async () => {
   const app = harness();
   const pending = app.api.callCloudFunction('meditationManager', { type: 'getAllRecords' });

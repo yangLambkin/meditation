@@ -1,0 +1,65 @@
+<view class="page">
+  <view class="heading">
+    <text class="title">{{editing ? (editId ? '编辑功课' : '新建功课') : '我的自定义功课'}}</text>
+    <button wx:if="{{bound && !editing}}" class="weui-btn meditation-btn primary" hover-class="weui-btn_active" bindtap="openEditor" disabled="{{busy || pendingAction || pendingReadFailed}}">
+      <text class="meditation-btn-text">新建功课</text>
+    </button>
+  </view>
+  <include src="../../status.wxml" />
+
+  <view wx:if="{{bound && editing}}" class="panel definition-form">
+    <view class="field">
+      <text class="label">功课名称</text>
+      <view class="field-control">
+        <input class="amount-input" aria-label="功课名称" value="{{name}}" maxlength="30" placeholder="例如：诵读、睡前反思" bindinput="setName" disabled="{{busy || pendingAction}}" />
+      </view>
+    </view>
+    <view class="field">
+      <text class="label">记录方式</text>
+      <view class="mode-choices">
+        <button class="mode-choice {{mode === 'count' ? 'selected' : ''}}" data-mode="count" bindtap="setMode" disabled="{{locked || busy || pendingAction}}">计数类</button>
+        <button class="mode-choice {{mode === 'journal' ? 'selected' : ''}}" data-mode="journal" bindtap="setMode" disabled="{{locked || busy || pendingAction}}">记录类</button>
+      </view>
+    </view>
+    <view wx:if="{{mode === 'count'}}" class="field">
+      <text class="label">计数单位</text>
+      <view class="field-control">
+        <input class="amount-input" aria-label="计数单位" value="{{unit}}" maxlength="8" placeholder="例如：遍、次、页" bindinput="setUnit" disabled="{{locked || busy || pendingAction}}" />
+      </view>
+    </view>
+    <text class="caption field-hint">{{locked ? '已有记录，只能修改功课名称。' : mode === 'count' ? '每次填写数量，可附上感悟。' : '每次写一段正文，按条统计。'}}</text>
+    <view class="form-actions">
+      <button class="secondary-button" bindtap="closeEditor" disabled="{{busy}}">取消</button>
+      <button class="primary-button {{busy || pendingAction || pendingReadFailed ? 'primary-button-disabled' : ''}}" bindtap="saveDefinition" loading="{{busy}}" disabled="{{busy || pendingAction || pendingReadFailed}}">{{editId ? '保存修改' : '新建并显示'}}</button>
+    </view>
+  </view>
+
+  <block wx:elif="{{bound}}">
+    <view wx:if="{{practices.length}}" class="panel definition-list">
+      <view wx:for="{{practices}}" wx:key="id" class="definition">
+        <view class="definition-entry" bindtap="openPractice" data-id="{{item.id}}" hover-class="entry-hover" aria-role="button" aria-label="{{'查看' + item.name + (item.archivedAt ? '（已归档）' : '') + '的记录'}}">
+          <view class="definition-copy">
+            <view class="title-line">
+              <text class="name">{{item.name}}</text>
+              <text wx:if="{{item.archivedAt}}" class="archive-tag">已归档</text>
+            </view>
+            <text class="meta">{{item.mode === 'count' ? '计数 · ' + item.unit : '文字记录'}}</text>
+          </view>
+          <image class="entry-chevron" src="/images/icons/chevron-right.svg" mode="aspectFit" aria-hidden="true" />
+        </view>
+        <view class="definition-actions">
+          <label wx:if="{{!item.archivedAt}}" class="visibility-control">
+            <text>记录页显示</text>
+            <switch color="#b29764" checked="{{item.showInRecords}}" disabled="{{busy}}" data-id="{{item.id}}" bindchange="onVisibilityChange" aria-label="{{'在记录页显示' + item.name}}" />
+          </label>
+          <button wx:if="{{!item.archivedAt}}" class="secondary" data-id="{{item.id}}" catchtap="recordPractice" disabled="{{busy || pendingAction || pendingReadFailed}}" aria-label="{{'记录' + item.name}}">记录</button>
+          <button class="link" data-id="{{item.id}}" bindtap="openEditor" disabled="{{busy || pendingAction || pendingReadFailed}}" aria-label="{{'编辑' + item.name}}">编辑</button>
+          <button class="link" data-id="{{item.id}}" bindtap="toggleArchive" disabled="{{busy || pendingAction || pendingReadFailed}}" aria-label="{{(item.archivedAt ? '恢复' : '归档') + item.name}}">{{item.archivedAt ? '恢复' : '归档'}}</button>
+        </view>
+      </view>
+    </view>
+    <view wx:elif="{{listLoaded || !readError}}" class="panel empty">{{listLoaded ? '暂无自定义功课' : '正在读取功课…'}}</view>
+  </block>
+</view>
+<custom-record-form wx:if="{{recordContext}}" context="{{recordContext}}" bindclose="closeRecordForm"
+  bindsaved="onRecordSaved" bindinvalidbinding="onRecordInvalidBinding" />

@@ -67,6 +67,7 @@ function harness({ stored = {}, cloud = async () => ({ success: true, data: [] }
   };
   const module = { exports: {} };
   vm.runInNewContext(source, { module, wx, console: quiet, require(name) {
+    if (name === './practicePreferences.js') return require('../miniprogram/utils/practicePreferences.js');
     assert.equal(name, './teamGateway.js');
     return gateway;
   } });

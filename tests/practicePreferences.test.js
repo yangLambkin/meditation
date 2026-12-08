@@ -17,7 +17,8 @@ const PRACTICES = [
   { type: 'instant', name: '即刻觉察', unit: '次' },
   { type: 'learning', name: '熏习', unit: '分钟' },
   { type: 'kindness', name: '日行一善', unit: '件' },
-  { type: 'clapping', name: '禅拍', unit: '分钟' }
+  { type: 'clapping', name: '禅拍', unit: '分钟' },
+  { type: 'observation', name: '我看见', unit: '条' }
 ];
 const TYPES = PRACTICES.map(item => item.type);
 const plain = value => JSON.parse(JSON.stringify(value));
@@ -47,7 +48,7 @@ function createPreferences({ openid = 'oz-owner', storage = new Map() } = {}) {
     } };
 }
 
-test('practice preferences expose the six supported practices in their fixed order and show all by default', () => {
+test('practice preferences expose the seven supported practices in their fixed order and show all by default', () => {
   const h = createPreferences();
   assert.deepEqual(plain(h.preferences.PRACTICES), PRACTICES);
   assert.deepEqual(plain(h.preferences.getHiddenTypes()), []);
@@ -194,7 +195,7 @@ test('an empty or invalid hidden selection restores all practice entries', () =>
   }
 });
 
-test('all six practices may be hidden and later restored together', () => {
+test('all seven practices may be hidden and later restored together', () => {
   const h = createPreferences();
   assert.deepEqual(plain(h.preferences.saveHiddenTypes([...TYPES].reverse())), TYPES);
   assert.deepEqual(plain(h.preferences.getHiddenTypes()), TYPES);

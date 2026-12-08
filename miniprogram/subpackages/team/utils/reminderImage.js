@@ -1,4 +1,5 @@
 const { getAvatarInitial, getAvatarSource } = require('../../../utils/avatar.js');
+const { PRACTICES } = require('../../../utils/practicePreferences.js');
 const LOGICAL_WIDTH = 750;
 // Some native WeChat canvases reject 16384; keep each edge within 16383 pixels.
 const MAX_CANVAS_EDGE = 16383;
@@ -342,10 +343,10 @@ async function createReminderImage({ canvas, report, members, teamName = '', wxA
   checkCurrent(isCurrent);
   const goal = report && report.settings && report.settings.dailyGoalMinutes;
   const multiPractice = Boolean(report && report.multiPractice);
-  const validPractices = member => Array.isArray(member.practices) && member.practices.length > 0 && member.practices.length <= 6 &&
+  const validPractices = member => Array.isArray(member.practices) && member.practices.length > 0 && member.practices.length <= PRACTICES.length &&
     new Set(member.practices.map(practice => practice && practice.practiceType)).size === member.practices.length &&
     member.practices.every(practice => practice && typeof practice.practiceType === 'string' && practice.practiceType &&
-      typeof practice.name === 'string' && practice.name.trim() && ['分钟', '次', '件'].includes(practice.unit) &&
+      typeof practice.name === 'string' && practice.name.trim() && ['分钟', '次', '件', '条'].includes(practice.unit) &&
       typeof practice.hasGoal === 'boolean' && (practice.hasGoal ? Number.isFinite(practice.dailyGoalMinutes) && practice.dailyGoalMinutes > 0 : practice.dailyGoalMinutes === null) &&
       Number.isFinite(practice.todayMinutes) && practice.todayMinutes >= 0 &&
       ['not_practiced', 'below_goal', 'qualified', 'practiced'].includes(practice.todayStatus) &&
@@ -365,7 +366,7 @@ async function createReminderImage({ canvas, report, members, teamName = '', wxA
   const context = canvas.getContext('2d');
   if (!context) throw new Error('暂时无法生成图片，请重试或更新微信');
   const heading = layoutHeading(context, teamName, report.businessDate);
-  const unit = ['分钟', '次', '件'].includes(report.unit) ? report.unit : '分钟';
+  const unit = ['分钟', '次', '件', '条'].includes(report.unit) ? report.unit : '分钟';
   const layouts = members.map(member => layoutCard(context, member, goal !== null, unit, multiPractice));
   const logicalHeight = heading.height + 24 + layouts.reduce((sum, layout) => sum + layout.height, 0) + (layouts.length - 1) * 16;
   const scale = Math.min(2, MAX_CANVAS_EDGE / logicalHeight, MAX_CANVAS_EDGE / LOGICAL_WIDTH,

@@ -2,7 +2,7 @@ const { callTeam, getViewerKey } = require('../../../../utils/teamGateway.js');
 const { getBusinessDate, watchBusinessDate } = require('../../../../utils/dateUtil.js');
 const { PRACTICES } = require('../../../../utils/practicePreferences.js');
 const practiceConfig = type => PRACTICES.find(item => item.type === type) || PRACTICES[0];
-const maxGoal = type => type === 'instant' ? 1000000 : type === 'kindness' ? 100000 : 1440;
+const { maxGoal } = require('../../../../utils/teamPracticeSelection.js');
 const FILTERS = ['unmet', 'not_practiced', 'below_goal', 'all'];
 const STATUS_LABELS = { not_practiced: '未练习', below_goal: '时长不足', qualified: '已达标', practiced: '已练习' };
 const DAY_MS = 24 * 60 * 60 * 1000;

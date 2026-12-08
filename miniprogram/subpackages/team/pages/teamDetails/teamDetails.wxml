@@ -293,7 +293,7 @@
           </view>
           <view class="team-form-card">
             <view wx:if="{{teamInfo.source === 'bijing'}}">
-              <view class="team-form-label-row"><text class="team-form-title">团队功课</text><text class="team-form-selection-count">已选 {{draftPractices.length}} / 6</text></view>
+              <view class="team-form-label-row"><text class="team-form-title">团队功课</text><text class="team-form-selection-count">已选 {{draftPractices.length}} / {{draftPractices.length + availablePractices.length}}</text></view>
               <text class="team-form-help">{{isCreator ? '已开启的功课保留；新勾选项保存后生效，保存前可取消。' : '点击下方功课查看练习规则。'}}</text>
               <view wx:if="{{isCreator}}" class="team-form-practice-grid">
                 <button wx:for="{{draftSelectionOptions}}" wx:key="type" class="team-form-practice-option {{item.selected ? 'selected' : ''}} {{item.locked ? 'locked' : ''}}"

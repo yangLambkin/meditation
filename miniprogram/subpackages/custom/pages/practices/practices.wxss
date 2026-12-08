@@ -1,0 +1,19 @@
+@import "../../common.wxss";
+@import "../../../../styles/practiceForm.wxss";
+
+.definition-list { padding: 0 28rpx; }
+.definition { padding: 16rpx 0; }
+.definition + .definition { border-top: 1rpx solid #f0f2f5; }
+.definition-entry { display: flex; align-items: center; gap: 24rpx; min-height: 104rpx; padding: 8rpx 0; border-radius: 12rpx; }
+.entry-hover { background: #faf8f3; }
+.definition-copy { flex: 1; min-width: 0; }
+.definition-copy .meta { margin-top: 8rpx; }
+.entry-chevron { flex: none; width: 28rpx; height: 28rpx; }
+.definition-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 12rpx; }
+.definition-actions .link { padding: 0 12rpx; }
+.visibility-control { display: flex; align-items: center; gap: 12rpx; min-height: 68rpx; margin-right: auto; color: #7a8493; font-size: 24rpx; }
+.definition-form .field:first-child { margin-top: 0; }
+.mode-choices { display: flex; gap: 12rpx; }
+button.mode-choice { flex: 1; width: auto; margin: 0; padding: 0 16rpx; border: 1rpx solid #edf0f3; border-radius: 16rpx; background: #fff; color: #7a8493; font-size: 26rpx; line-height: 72rpx; }
+button.mode-choice.selected { border-color: #d9cdb6; background: #f5f1e8; color: #9c8050; font-weight: 600; }
+.form-actions { display: flex; gap: 20rpx; margin-top: 28rpx; }

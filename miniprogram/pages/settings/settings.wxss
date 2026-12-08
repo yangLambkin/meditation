@@ -16,14 +16,6 @@ page {
   line-height: 52rpx;
 }
 
-.settings-subtitle {
-  display: block;
-  margin: 12rpx 8rpx 0;
-  color: #8b94a2;
-  font-size: 24rpx;
-  line-height: 38rpx;
-}
-
 .settings-card {
   margin-top: 32rpx;
   border: 1rpx solid #edf0f3;
@@ -37,6 +29,7 @@ page {
   position: relative;
   display: flex;
   align-items: center;
+  box-sizing: border-box;
   width: 100%;
   min-height: 160rpx;
   padding: 32rpx;

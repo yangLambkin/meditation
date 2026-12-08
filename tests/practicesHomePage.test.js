@@ -7,7 +7,7 @@ const { plain, deferred, failure, createPage, persistedQueue } = require('./help
 
 const createHome = options => createPage({ ...options, screen: 'home' });
 const settle = () => new Promise(resolve => setImmediate(resolve));
-const types = ['sitting', 'walking', 'instant', 'learning', 'kindness', 'clapping'];
+const types = ['sitting', 'walking', 'instant', 'learning', 'kindness', 'clapping', 'observation'];
 const record = (id, type = 'walking', recordDate = '2026-10-31') => ({
   id, type, recordDate, durationMinutes: 2, count: 1, content: '帮助他人',
   occurredAt: `${recordDate} 09:00:00`
@@ -323,7 +323,7 @@ test('a confirmed persisted queue upload revalidates the visible home without cl
 });
 
 // Today's cards must come from complete server totals, even while the recent feed is paging.
-test('home requests today totals independently of the latest three practice days and fills all six cards', async () => {
+test('home requests today totals independently of the latest three practice days and fills all seven cards', async () => {
   const secondPage = deferred();
   const h = createHome({
     feed: params => params.cursor ? secondPage.promise : {
@@ -367,7 +367,7 @@ test('home filters cards and recent records without allowing hidden first-page e
     summary: () => ({ totals: [{ type: 'walking', totalValue: 300 }, { type: 'kindness', totalValue: 5 }] })
   });
   await h.page.refresh();
-  assert.deepEqual(plain(h.page.data.homeCards.map(item => [item.type, item.value])), [['kindness', 5], ['clapping', 0]]);
+  assert.deepEqual(plain(h.page.data.homeCards.map(item => [item.type, item.value])), [['kindness', 5], ['clapping', 0], ['observation', 0]]);
   assert.deepEqual(plain(h.page.data.recentRecords.map(item => item.key)), ['kindness:3', 'clapping:4']);
   assert.deepEqual(plain(h.page.data.records), plain(h.page.data.recentRecords));
   assert.deepEqual(plain(h.page.data.recentGroups.map(item => item.date)), ['2026-10-31']);
@@ -376,7 +376,7 @@ test('home filters cards and recent records without allowing hidden first-page e
   assert.equal(h.calls.summary.length, 1);
 });
 
-test('a selected subset and all six practices show the latest three days while excluding hidden or out-of-window records', async () => {
+test('a selected subset and all seven practices show the latest three days while excluding hidden or out-of-window records', async () => {
   const records = [record(1, 'kindness'), record(2, 'kindness', '2026-10-30'), record(3, 'kindness', '2026-10-29'),
     record(4, 'kindness', '2026-10-28'), record(5, 'kindness', '2026-11-01'), record(6, 'walking', '2026-10-30')];
   const subset = createHome({ hiddenTypes: ['walking'], feed: () => ({ records }) });
@@ -401,7 +401,7 @@ test('home rereads the latest visibility preferences on return without deleting 
     owner: { studentNumber: '001' }, payload: { recordDate: '2026-10-31', durationMinutes: 5 } });
   h.page.onShow();
   await settle();
-  assert.equal(h.page.data.homeCards.length, 6);
+  assert.equal(h.page.data.homeCards.length, 7);
   h.page.onHide();
   h.preferences.saveHiddenTypes(types.filter(type => type !== 'kindness'));
   h.page.onShow();
@@ -431,6 +431,168 @@ test('all-hidden home stays empty while the separate history keeps the original 
   assert.equal(history.page.data.records[0].id, 1);
   assert.equal(history.page.data.monthCards.find(item => item.type === 'walking').value, 75);
   assert.equal(history.page.data.allTimeCards.find(item => item.type === 'walking').value, 750);
+});
+
+test('a cold records tab presents system and personal cards together even when system totals arrive first', async () => {
+  const list = deferred(), amount = deferred();
+  const h = createHome({ customList: () => list.promise,
+    summary: () => ({ totals: [{ type: 'walking', totalValue: 15 }] }) });
+  h.customApi.todayValue = () => amount.promise;
+  const snapshots = observeData(h.page);
+  assert.deepEqual(plain(h.page.data.homeCards), []);
+  h.page.onShow();
+  await settle();
+  assert.equal(h.page.data.homeCardsReady, false);
+  assert.ok(snapshots.every(data => !data.homeCards.length));
+
+  list.resolve([{ id: 9, name: '读经', unit: '遍', recordCount: 2 }]);
+  await settle();
+  const expected = [...types, 'custom-9'];
+  const rendered = snapshots.filter(data => data.homeCards.length);
+  assert.ok(rendered.length, 'card names are available while the personal total is pending');
+  for (const data of rendered) assert.deepEqual(data.homeCards.map(item => item.type), expected);
+  assert.equal(h.page.data.homeCards.find(item => item.type === 'walking').value, 15);
+  assert.equal(h.page.data.homeCards.at(-1).loaded, false);
+  amount.resolve(2);
+  await settle();
+  assert.equal(h.page.data.homeCards.at(-1).value, 2);
+  h.page.onHide();
+});
+
+test('a warm records tab restores visible definitions on reopening and keeps them through a network failure', async () => {
+  const previous = createHome({ customList: () => [
+    { id: 3, name: '感恩', unit: '次', recordCount: 1 }, { id: 9, name: '读经', unit: '遍', recordCount: 1 }
+  ] });
+  previous.customApi.todayValue = async () => 20;
+  await previous.page.refresh();
+  previous.preferences.saveHiddenTypes(['walking']);
+  previous.customApi.setPracticeVisible(previous.customApi.getOwner(), 3, false);
+
+  const list = deferred();
+  const h = createHome({ initialStorage: previous.storage, now: '2026-11-01T03:00:00+08:00',
+    customList: () => list.promise });
+  const expected = [...types.filter(type => type !== 'walking'), 'custom-9'];
+  const cards = () => plain(h.page.data.homeCards.map(card => card.type));
+  const snapshots = observeData(h.page);
+  h.page.onShow();
+  assert.deepEqual(cards(), expected, 'use both visibility settings before the network responds');
+  assert.equal(h.page.data.homeCards.at(-1).loaded, false, 'yesterday’s total is not a cached definition');
+  list.reject(failure('NETWORK_ERROR', '暂时离线'));
+  await settle();
+  assert.deepEqual(cards(), expected);
+  for (const data of snapshots.filter(item => item.homeCards.length)) {
+    assert.deepEqual(data.homeCards.map(card => card.type), expected);
+  }
+  h.page.onHide();
+});
+
+test('a failed first list and a revoked binding both leave system practices available', async () => {
+  let error = failure('NETWORK_ERROR', '暂时离线');
+  const h = createHome({ customList: () => {
+    if (error) throw error;
+    return [{ id: 9, name: '读经', unit: '遍', recordCount: 0 }];
+  } });
+  const cards = () => plain(h.page.data.homeCards.map(card => card.type));
+  await h.page.refresh();
+  assert.deepEqual(cards(), types);
+  assert.equal(h.page.data.homeCardsReady, true);
+  assert.ok(h.page.data.customError);
+  error = null;
+  await h.page.refresh();
+  assert.deepEqual(cards(), [...types, 'custom-9']);
+  error = failure('BINDING_INVALID', '请确认账号绑定');
+  await h.page.refresh();
+  assert.deepEqual(cards(), types);
+  assert.ok(h.page.data.customError);
+});
+
+test('returning from settings shows newly created custom cards even when every built-in practice is hidden', async () => {
+  const definitions = [];
+  const h = createHome({ hiddenTypes: types, customList: () => definitions });
+  let todayValue = 0;
+  h.customApi.todayValue = async () => todayValue;
+  const cardIds = () => plain(h.page.data.homeCards.map(card => card.practiceId));
+  const tap = id => h.page.openPracticeCard({ currentTarget: { dataset: { type: 'custom-' + id } } });
+  const owner = h.customApi.getOwner();
+  h.page.onShow();
+  await settle();
+  assert.deepEqual(cardIds(), []);
+  h.page.onHide();
+  definitions.push({ id: 11, name: '读经', unit: '遍' }, { id: 12, name: '晚课日记', unit: null });
+  h.customApi.setPracticeVisible(owner, 12, false);
+  h.page.onShow();
+  await settle();
+  assert.deepEqual(cardIds(), [11]);
+  assert.equal(h.page.data.homeCards[0].name, '读经');
+  tap(11);
+  assert.deepEqual(plain(h.page.data.recordContext), { owner, practice: { id: 11, name: '读经', mode: 'count', unit: '遍' } });
+  h.page.closeRecordForm();
+
+  h.page.onHide();
+  definitions[0].archivedAt = '2026-10-31';
+  h.customApi.setPracticeVisible(owner, 12, true);
+  h.page.onShow();
+  await settle();
+  assert.deepEqual(cardIds(), [12]);
+  tap(11);
+  assert.equal(h.page.data.recordContext, null);
+  tap(12);
+  assert.deepEqual(plain(h.page.data.recordContext), { owner, practice: { id: 12, name: '晚课日记', mode: 'journal', unit: null } });
+  todayValue = 1;
+  await h.page.onRecordSaved();
+  assert.equal(h.page.data.recordContext, null);
+  assert.equal(h.page.data.homeCards[0].value, 1);
+  h.customApi.setPracticeVisible(owner, 12, false);
+  tap(12);
+  assert.equal(h.page.data.recordContext, null, 'a tap from an outdated visible card cannot open its form');
+  assert.equal(h.calls.navigation.length, 0);
+  assert.equal(h.calls.feed.length, 0);
+  assert.equal(h.calls.summary.length, 0);
+  assert.deepEqual(h.calls.customList.map(call => call.status), ['all', 'all', 'all', 'all']);
+  assert.deepEqual(plain(h.customApi.getCachedPractices(owner).map(item => [item.id, item.archivedAt])),
+    [[11, '2026-10-31'], [12, null]]);
+  h.page.onHide();
+});
+
+test('custom home cards show amounts and units for the same 02:00 practice day as built-in cards', async () => {
+  const definitions = [
+    { id: 1, name: '感恩', mode: 'count', unit: '次' },
+    { id: 2, name: '读书', mode: 'count', unit: '页' },
+    { id: 3, name: '晨练', mode: 'count', unit: '分钟' },
+    { id: 4, name: '日记', mode: 'journal', unit: null },
+    { id: 5, name: '读经', mode: 'count', unit: '遍' }
+  ].map(definition => ({ ...definition, archivedAt: null, recordCount: definition.mode === 'journal' ? 123 : 4, totalValue: 123 }));
+  definitions.push({ id: 6, name: '新功课', mode: 'count', unit: '组', archivedAt: null, recordCount: 0, totalValue: 0 });
+  const h = createHome({ now: '2026-11-01T00:30:00+08:00', hiddenTypes: types, customList: () => definitions });
+  const values = new Map([[1, 5], [2, 28], [3, 45], [4, 2], [5, 0]]);
+  h.customApi.todayValue = async (owner, id, practiceDate, calendarDate) => {
+    assert.deepEqual(plain(owner), plain(h.customApi.getOwner()));
+    assert.equal(practiceDate, '2026-10-31');
+    assert.equal(calendarDate, '2026-11-01');
+    return values.get(id);
+  };
+  await h.page.refresh();
+  assert.equal(h.page.data.displayToday, '2026-10-31');
+  assert.deepEqual(plain(h.page.data.homeCards.map(card => [card.name, card.valueLabel, card.unit])), [
+    ['感恩', '5', '次'], ['读书', '28', '页'], ['晨练', '45', '分钟'], ['日记', '2', '条'], ['读经', '0', '遍'], ['新功课', '0', '组']
+  ]);
+});
+
+test('a delayed custom list from before settings changes cannot restore an obsolete card', async () => {
+  const oldList = deferred();
+  let calls = 0;
+  const h = createHome({ customList: () => ++calls === 1 ? oldList.promise : [{ id: 41, name: '新功课', unit: '次' }] });
+  h.customApi.todayValue = async () => 0;
+  const previous = h.page.refresh();
+  h.page.onHide();
+  h.page.onShow();
+  await settle();
+  const visible = [...types, 'custom-41'];
+  assert.deepEqual(plain(h.page.data.homeCards.map(card => card.type)), visible);
+  oldList.resolve([{ id: 12, name: '旧功课', unit: '次' }]);
+  await previous;
+  assert.deepEqual(plain(h.page.data.homeCards.map(card => card.type)), visible);
+  h.page.onHide();
 });
 
 test('home uses Beijing dates across month, year and leap-day boundaries', async () => {
@@ -539,9 +701,10 @@ test('a home refresh immediately clears old errors while replacement reads are p
   await refreshing;
 });
 
-test('each visible home card directly opens its practice entry, including the existing sitting entry', () => {
+test('each visible home card directly opens its practice entry, including the existing sitting entry', async () => {
   for (const type of types) {
     const h = createHome();
+    await h.page.refresh();
     h.page.openPracticeCard({ currentTarget: { dataset: { type } } });
     if (type === 'sitting') {
       assert.equal(h.storage.practiceSittingEntry, true);
@@ -551,13 +714,14 @@ test('each visible home card directly opens its practice entry, including the ex
       assert.equal(h.page.data.formType, type);
       assert.equal(h.page.data.formDate, '2026-10-31', type);
     }
-    assert.equal(h.calls.feed.length, 0);
-    assert.equal(h.calls.summary.length, 0);
+    assert.equal(h.calls.feed.length, 1);
+    assert.equal(h.calls.summary.length, 1);
   }
 });
 
-test('a hidden, stale or unknown home card cannot open a new entry', () => {
+test('a hidden, stale or unknown home card cannot open a new entry', async () => {
   const h = createHome();
+  await h.page.refresh();
   h.preferences.saveHiddenTypes(['walking', 'sitting']);
   for (const type of ['walking', 'sitting', 'all', 'invalid', undefined]) {
     h.page.openPracticeCard({ currentTarget: { dataset: { type } } });
@@ -585,6 +749,8 @@ test('home template shows interactive daily cards, a three-day records heading a
   assert.ok(app.pages.includes('pages/practiceHistory/practiceHistory'));
   assert.match(home, /homeCards/);
   assert.match(home, /bindtap="openPracticeCard"/);
+  assert.match(home, /class="home-practice-unit">{{item\.unit}}/);
+  assert.doesNotMatch(home, /记一笔|{{todayLoaded \? item\.valueLabel : '—'}}/);
   assert.match(home, /recentGroups/);
   assert.match(home, /<text class="home-section-title">最近三天记录<\/text>/);
   assert.doesNotMatch(home, /今天的记录/);
@@ -635,12 +801,13 @@ test('home applies visibility changes made while its feed and totals are in flig
   }
 });
 
-test('disabled home does not request data or open an entry and all-hidden home needs no reads', async () => {
+test('disabled home does not request data or open an entry and hidden built-in practices need no statistics reads', async () => {
   const disabled = createHome({ enabled: false });
   await disabled.page.refresh();
   for (const type of types) disabled.page.openPracticeCard({ currentTarget: { dataset: { type } } });
   assert.equal(disabled.calls.feed.length, 0);
   assert.equal(disabled.calls.summary.length, 0);
+  assert.equal(disabled.calls.customList.length, 0);
   assert.equal(disabled.calls.navigation.length, 0);
   assert.equal(disabled.page.data.showForm, false);
   const hidden = createHome({ hiddenTypes: types });
@@ -651,12 +818,13 @@ test('disabled home does not request data or open an entry and all-hidden home n
   assert.equal(hidden.page.data.todayLoading, false);
 });
 
-test('home cards rendered under a previous account or binding cannot open a new record', () => {
+test('home cards rendered under a previous account or binding cannot open a new record', async () => {
   for (const owner of [
     { openid: 'oz-other', studentNumber: '002', bindingVersion: 'v2' },
     { openid: 'oz-owner', studentNumber: '001', bindingVersion: 'changed-binding' }
   ]) {
     const h = createHome();
+    await h.page.refresh();
     h.changeOwner(owner);
     for (const type of ['walking', 'sitting']) h.page.openPracticeCard({ currentTarget: { dataset: { type } } });
     assert.equal(h.page.data.showForm, false);

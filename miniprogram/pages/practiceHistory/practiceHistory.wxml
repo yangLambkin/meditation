@@ -11,7 +11,8 @@
 
 <view class="practice-page">
   <view class="page-heading">
-    <view class="heading-copy"><text class="page-title">功课记录</text><text wx:if="{{enabled}}" class="caption">每日按北京时间 02:00 至次日 02:00 统计</text></view>
+    <view class="heading-copy"><text class="page-title">系统功课记录</text><text wx:if="{{enabled}}" class="caption">每日按北京时间 02:00 至次日 02:00 统计</text></view>
+    <navigator wx:if="{{enabled}}" url="/subpackages/custom/pages/practices/practices" class="history-entry">我的自定义功课 ›</navigator>
   </view>
 
   <view wx:if="{{!enabled}}" class="state-card">

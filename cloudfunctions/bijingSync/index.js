@@ -486,6 +486,9 @@ exports.main = async (event = {}, context) => {
   }
 
   switch (event.type) {
+    case 'customPractices':
+      return require('./customPractices').customPractices(event, { openid, bindings: bindings(), axios,
+        getApiBase, getAccessToken });
     case 'getHeatmap':
       return await require('./heatmap').getHeatmap({ openid, getUserDoc, getApiBase, getAccessToken, axios });
     case 'bindStudentNumber':

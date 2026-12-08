@@ -28,24 +28,30 @@
   <block wx:else>
     <include src="practicePending.wxml" />
     <block wx:if="{{homeCards.length}}">
-      <view class="home-practice-grid {{homeCards.length === 1 ? 'home-practice-single' : homeCards.length === 2 || homeCards.length === 4 ? 'home-practice-pairs' : ''}}">
-        <button class="home-practice-card {{item.value > 0 && todayLoaded ? 'home-practice-done' : ''}}" wx:for="{{homeCards}}" wx:key="type" data-type="{{item.type}}" bindtap="openPracticeCard" hover-class="home-practice-hover" disabled="{{formBusy}}" aria-label="{{item.name + (todayLoaded ? '，今日累计' + item.value + item.unit + (todayError ? '，刷新失败，显示上次结果' : '') : todayError ? '，今日累计暂时无法读取' : '，正在读取今日累计') + '，点击记录'}}">
+      <view class="home-practice-grid {{homeCards.length > 6 ? 'home-practice-four' : homeCards.length === 1 ? 'home-practice-single' : homeCards.length === 2 || homeCards.length === 4 ? 'home-practice-pairs' : ''}}">
+        <button class="home-practice-card {{item.loaded && item.value > 0 ? 'home-practice-done' : ''}}" wx:for="{{homeCards}}" wx:key="type" data-type="{{item.type}}" bindtap="openPracticeCard" hover-class="home-practice-hover" disabled="{{formBusy}}" aria-label="{{item.name + (item.loaded ? '，今日累计' + item.value + item.unit + (!item.practiceId && todayError ? '，刷新失败，显示上次结果' : '') : (item.practiceId ? item.totalError : todayError) ? '，今日累计暂时无法读取' : '，正在读取今日累计') + '，点击记录'}}">
           <text class="home-practice-name">{{item.name}}</text>
-          <view class="home-practice-amount"><text class="home-practice-value">{{todayLoaded ? item.valueLabel : '—'}}</text><text class="home-practice-unit">{{item.unit}}</text></view>
+          <view class="home-practice-amount"><text class="home-practice-value">{{item.valueLabel}}</text><text class="home-practice-unit">{{item.unit}}</text></view>
         </button>
       </view>
       <text wx:if="{{todayLoading && !todayLoaded && !todayError}}" class="home-stats-status">正在读取今日累计…</text>
       <view wx:elif="{{todayError}}" class="home-stats-error"><text>{{todayLoaded ? '刷新失败，显示上次结果。' : ''}}{{todayFailure.message}}</text><button class="inline-button" bindtap="handleReadFailure" data-scope="today">{{todayFailure.actionText}}</button></view>
     </block>
-    <view wx:else class="state-card home-no-practices">
+    <text wx:elif="{{!homeCardsReady}}" class="home-stats-status">正在读取功课…</text>
+    <view wx:elif="{{!customError}}" class="state-card home-no-practices">
       <text class="state-title">选择今天要做的功课</text>
       <text class="state-message">在记录设置中开启需要的功课，就能在这里直接记录。</text>
       <button size="mini" class="outline-button" bindtap="openPracticeSettings">选择功课</button>
     </view>
+    <view wx:if="{{customError}}" class="home-stats-error"><text>{{customError}}</text><button class="inline-button" bindtap="refresh">重试</button></view>
+
+    <navigator url="/subpackages/custom/pages/practices/practices" class="custom-practices-entry" hover-class="card-hover">
+      <text>我的自定义功课</text><view class="section-records-arrow" aria-hidden="true"></view>
+    </navigator>
 
     <view class="home-recent">
       <view class="home-section-heading"><text class="home-section-title">最近三天记录</text><button size="mini" class="section-records-entry" bindtap="openRecords" data-view="detail" hover-class="section-records-entry-hover" aria-label="查看功课明细与统计"><text>明细与统计</text><view class="section-records-arrow" aria-hidden="true"></view></button></view>
-      <block wx:if="{{homeCards.length}}">
+      <block wx:if="{{typeOptions.length > 1}}">
         <view wx:if="{{homeLoading && !homeLoaded && !homeError}}" class="empty-state home-loading">正在读取最近记录…</view>
         <template wx:if="{{homeError}}" is="read-failure" data="{{failure: homeFailure, scope: 'home'}}" />
         <block wx:if="{{homeLoaded}}">

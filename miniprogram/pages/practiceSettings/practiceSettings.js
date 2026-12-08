@@ -1,9 +1,18 @@
 const preferences = require('../../utils/practicePreferences.js');
+const custom = require('../../utils/customPracticeApi.js');
 
 Page({
-  data: { recordsVisible: true, entries: [], visibleCount: 6, hiddenCount: 0, error: '' },
+  data: { recordsVisible: true, entries: [], visibleCount: 0, hiddenCount: 0, error: '' },
 
-  onShow() { this.loadPreferences(); },
+  async onShow() {
+    this.loadPreferences();
+    try {
+      const owner = custom.getOwner();
+      if (owner && custom.getCachedPractices(owner) === null) await custom.list(owner, 'all');
+    } catch (_) {
+      // Opening the management page retries a failed preload.
+    }
+  },
 
   loadPreferences() {
     try {
@@ -69,6 +78,6 @@ Page({
   },
 
   restoreAll() {
-    if (this.savePreferences([])) wx.showToast({ title: '已显示全部功课', icon: 'success' });
+    if (this.savePreferences([])) wx.showToast({ title: '已显示全部系统功课', icon: 'success' });
   }
 });

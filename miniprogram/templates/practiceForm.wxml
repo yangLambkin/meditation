@@ -1,19 +1,60 @@
 <view wx:if="{{showForm}}" class="modal">
   <view class="modal-mask" bindtap="closeForm" catchtouchmove="noop"></view>
-  <view class="dialog" catchtap="noop">
-    <view class="dialog-header"><view class="dialog-heading"><text class="dialog-title">{{formEditing ? '编辑' : '记录'}}{{formTypeName}}</text><text class="caption">日期和时间均为北京时间</text></view><button size="mini" class="close-button" hover-class="close-button-hover" bindtap="closeForm" disabled="{{formBusy}}" aria-label="关闭功课表单"><view class="close-icon" aria-hidden="true"></view></button></view>
+  <view class="dialog" catchtap="noop" aria-role="dialog" aria-label="{{(formEditing ? '编辑' : '记录') + formTypeName}}">
+    <view class="dialog-header">
+      <view class="dialog-heading">
+        <text class="dialog-title">{{formEditing ? '编辑' : '记录'}}{{formTypeName}}</text>
+        <text class="caption">日期和时间均为北京时间</text>
+      </view>
+      <button size="mini" class="close-button {{formBusy ? 'close-button-disabled' : ''}}" hover-class="close-button-hover" bindtap="closeForm" disabled="{{formBusy}}" aria-label="关闭功课表单"><view class="close-icon" aria-hidden="true"></view></button>
+    </view>
     <scroll-view class="dialog-scroll" scroll-y="{{true}}">
-      <view class="dialog-body">
-        <view class="field-row"><view class="field field-date"><text class="label">发生日期</text><picker mode="date" value="{{formDate}}" start="{{formMinDate}}" end="{{today}}" bindtap="refreshFormDates" bindchange="onFormDate" disabled="{{formBusy || formPending}}"><view class="field-control">{{formDate}}<text class="picker-arrow">⌄</text></view></picker></view><view class="field field-time"><text class="label">发生时间</text><picker mode="time" value="{{formTime}}" bindchange="onFormTime" disabled="{{formBusy || formPending}}"><view class="field-control">{{formTime || '原记录无时间'}}<text class="picker-arrow">⌄</text></view></picker></view></view>
-        <text wx:if="{{!formEditing}}" class="caption field-hint">可补录最近14天（含今天）的功课。</text>
+      <view class="dialog-body {{formType === 'observation' || formType === 'custom-journal' ? 'observation-body' : ''}}">
+        <view class="field-row">
+          <view class="field field-date"><text class="label">发生日期</text>
+            <picker mode="date" value="{{formDate}}" start="{{formMinDate}}" end="{{today}}" bindtap="refreshFormDates" bindchange="onFormDate" disabled="{{formBusy || formPending || formBlocked}}" aria-label="发生日期">
+              <view class="field-control">{{formDate}}<text class="picker-arrow">⌄</text></view>
+            </picker>
+          </view>
+          <view class="field field-time"><text class="label">发生时间</text>
+            <picker mode="time" value="{{formTime}}" bindchange="onFormTime" disabled="{{formBusy || formPending || formBlocked}}" aria-label="发生时间">
+              <view class="field-control">{{formTime || '原记录无时间'}}<text class="picker-arrow">⌄</text></view>
+            </picker>
+          </view>
+        </view>
+        <text wx:if="{{!formEditing && formType !== 'custom-count' && formType !== 'custom-journal'}}" class="caption field-hint">可补录最近14天（含今天）的功课。</text>
         <text wx:if="{{formEditing && !formTime}}" class="caption field-hint">原记录仅有日期，请补充真实发生时间后保存。</text>
-        <view class="field"><text class="label">{{formType === 'kindness' ? '善事件数' : formType === 'instant' ? '完成次数' : '完成时长'}}</text><view class="field-control"><input class="amount-input" type="number" value="{{formValue}}" bindinput="onFormValue" disabled="{{formBusy || formPending}}" maxlength="7" aria-label="{{formType === 'kindness' ? '善事件数' : formType === 'instant' ? '完成次数' : '完成时长'}}"/><text class="field-unit">{{formUnit}}</text></view><text class="caption field-hint">{{formType === 'kindness' ? '填写 1 至 100000 件的整数，多件善事可合并记录。' : formType === 'instant' ? '填写 1 至 1000000 次的整数。' : '填写 1 至 1440 分钟的整数。'}}</text></view>
-        <view wx:if="{{formType === 'kindness'}}" class="field"><text class="label">善事内容 <text class="required">必填</text></text><textarea class="textarea content-textarea" value="{{formContent}}" bindinput="onFormContent" maxlength="1000" placeholder="记录这次完成的善行" disabled="{{formBusy || formPending}}"/><text class="word-count">{{formContent.length}} / 1000</text></view>
-        <view class="field"><text class="label">感悟 <text class="optional">选填</text></text><textarea class="textarea" value="{{formReflection}}" bindinput="onFormReflection" maxlength="{{formMaxReflection}}" placeholder="写下此刻的体会" disabled="{{formBusy || formPending}}"/><text class="word-count">{{formReflection.length}} / {{formMaxReflection}}</text></view>
+        <view wx:if="{{formType !== 'observation' && formType !== 'custom-journal'}}" class="field">
+          <text class="label">{{formType === 'custom-count' ? '完成数量' : formType === 'kindness' ? '善事件数' : formType === 'instant' ? '完成次数' : '完成时长'}}</text>
+          <view class="field-control">
+            <input class="amount-input" type="number" value="{{formValue}}" bindinput="onFormValue" maxlength="7" disabled="{{formBusy || formPending || formBlocked}}" aria-label="{{formType === 'custom-count' ? '完成数量' : formType === 'kindness' ? '善事件数' : formType === 'instant' ? '完成次数' : '完成时长'}}"/>
+            <text class="field-unit">{{formUnit}}</text>
+          </view>
+          <text wx:if="{{formType === 'custom-count'}}" class="caption field-hint">填写 1 至 1000000 的整数。</text>
+          <text wx:else class="caption field-hint">{{formType === 'kindness' ? '填写 1 至 100000 件的整数，多件善事可合并记录。' : formType === 'instant' ? '填写 1 至 1000000 次的整数。' : '填写 1 至 1440 分钟的整数。'}}</text>
+        </view>
+        <view wx:if="{{formType === 'kindness'}}" class="field">
+          <text class="label">善事内容 <text class="required">必填</text></text>
+          <textarea class="textarea content-textarea" value="{{formContent}}" bindinput="onFormContent" maxlength="1000" placeholder="记录这次完成的善行" disabled="{{formBusy || formPending || formBlocked}}" aria-label="善事内容，必填"/>
+          <text class="word-count">{{formContent.length}} / 1000</text>
+        </view>
+        <view wx:if="{{formType === 'observation' || formType === 'custom-journal'}}" class="field observation-field">
+          <text class="label">{{formType === 'custom-journal' ? '正文' : '观察内容'}} <text class="required">必填</text></text>
+          <textarea class="textarea observation-textarea" value="{{formContent}}" bindinput="onFormContent" maxlength="5000" placeholder="{{formType === 'custom-journal' ? '写下这次功课的记录' : '记录当下看见的念头、习气和模式……'}}" disabled="{{formBusy || formPending || formBlocked}}" aria-label="{{formType === 'custom-journal' ? '正文，必填' : '观察内容，必填'}}"/>
+          <text class="word-count">{{formContent.length}} / 5000</text>
+        </view>
+        <view wx:else class="field">
+          <text class="label">感悟 <text class="optional">选填</text></text>
+          <textarea class="textarea" value="{{formReflection}}" bindinput="onFormReflection" maxlength="{{formMaxReflection}}" placeholder="写下此刻的体会" disabled="{{formBusy || formPending || formBlocked}}" aria-label="感悟，选填"/>
+          <text class="word-count">{{formReflection.length}} / {{formMaxReflection}}</text>
+        </view>
         <text wx:if="{{formPending}}" class="caption">已持久保存在本机。上传确认前保留本次内容，重试沿用同一条记录。</text>
       </view>
     </scroll-view>
     <text wx:if="{{formError}}" class="form-error form-error-visible" aria-role="alert">保存未完成：{{formError}}</text>
-    <view class="dialog-footer"><button class="secondary-button" bindtap="closeForm" disabled="{{formBusy}}">{{formPending ? '稍后上传' : '取消'}}</button><button class="primary-button {{formBusy ? 'primary-button-disabled' : ''}}" bindtap="saveForm" loading="{{formBusy}}" disabled="{{formBusy}}">{{formBusy ? '正在保存' : formPending ? '重试上传' : '保存功课'}}</button></view>
+    <view class="dialog-footer">
+      <button class="secondary-button" bindtap="closeForm" disabled="{{formBusy}}">{{formPending ? '稍后上传' : '取消'}}</button>
+      <button class="primary-button {{formBusy || formBlocked ? 'primary-button-disabled' : ''}}" bindtap="saveForm" loading="{{formBusy}}" disabled="{{formBusy || formBlocked}}">{{formBusy ? '正在保存' : formPending ? '重试上传' : '保存功课'}}</button>
+    </view>
   </view>
 </view>

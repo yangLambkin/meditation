@@ -1,0 +1,12 @@
+<view wx:if="{{!bound}}" class="panel state">
+  <text>请先绑定本人学号，再查看个人功课。</text>
+  <button class="link" bindtap="goBind">前往「我」</button>
+</view>
+<view wx:if="{{bound && pendingAction}}" class="notice">
+  <text>「{{pendingAction}}」的结果尚未确认。</text>
+  <button class="link" bindtap="retryPending" disabled="{{busy}}" loading="{{busy}}">重试原操作</button>
+</view>
+<view wx:if="{{readError || pendingReadFailed}}" class="notice" aria-role="alert">
+  <text>{{readError || '暂时无法读取本机待确认操作'}}</text><button class="link" bindtap="reload">重新读取</button>
+</view>
+<text wx:if="{{writeError}}" class="error" aria-role="alert">{{writeError}}</text>

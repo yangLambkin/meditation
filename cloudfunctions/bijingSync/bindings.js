@@ -221,7 +221,33 @@ function createBindings({ db, checkStudentExists, now = () => new Date() }) {
     });
   }
 
-  return { bind, unbind };
+  // The client's expected binding only restricts access. Both current and
+  // pre-registry accounts must have one unambiguous owner of the student number.
+  async function resolveBoundStudent(openid, expectedNumber, expectedVersion) {
+    if (!openid || typeof expectedVersion !== 'string' || typeof expectedNumber !== 'string' ||
+        !/^[A-Z0-9_-]{1,64}$/.test(expectedNumber)) return null;
+    const state = await snapshot(openid, expectedNumber);
+    if (state.owners.length !== 1 || state.owners[0]._openid !== openid ||
+        state.own.filter(isBound).length !== 1) return null;
+    return db.runTransaction(async transaction => {
+      const { student, account, rows } = await inSnapshot(transaction, state);
+      const user = rows.get(state.owners[0]._id);
+      const number = normalizeStudentNumber(user.bijingStudentNumber);
+      if (typeof user._id !== 'string' || !user._id || user.bijingBound !== true ||
+          number !== expectedNumber || (user.bijingBindingVersion ?? '') !== expectedVersion) return null;
+      const owns = (row, kind) => revision(row) > 0 && row.kind === kind && row.active === true && row.userId === user._id &&
+        row.openid === openid && row.studentNumber === number && row.bindingVersion === expectedVersion;
+      if (expectedVersion) return owns(student, 'student') && owns(account, 'account') ? number : null;
+      // Unbinding a historical duplicate can leave another account's tombstone.
+      const otherTombstone = student && student.kind === 'student' && student.active === false &&
+        student.studentNumber === number && typeof student.openid === 'string' && /^[A-Za-z0-9_-]+$/.test(student.openid) &&
+        student.openid !== openid && typeof student.userId === 'string' && student.userId &&
+        typeof student.bindingVersion === 'string' && revision(student) > 0;
+      return !account && (!student || otherTombstone) ? number : null;
+    });
+  }
+
+  return { bind, unbind, resolveBoundStudent };
 }
 
 module.exports = { COLLECTION, normalizeStudentNumber, bindingId, createBindings };

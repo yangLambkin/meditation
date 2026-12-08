@@ -131,11 +131,11 @@ test('feed and summary start without a failure or a legacy error message', () =>
 
 test('record filters load only visible practices and reread restored settings when the page returns', async () => {
   const h = createPage({ hiddenTypes: ['sitting', 'walking', 'instant', 'learning'] });
-  assert.deepEqual(plain(h.page.data.typeOptions.map(item => item.type)), ['all', 'kindness', 'clapping']);
+  assert.deepEqual(plain(h.page.data.typeOptions.map(item => item.type)), ['all', 'kindness', 'clapping', 'observation']);
   h.preferences.saveHiddenTypes(['sitting', 'kindness']);
   h.page.onShow();
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(plain(h.page.data.typeOptions.map(item => item.type)), ['all', 'walking', 'instant', 'learning', 'clapping']);
+  assert.deepEqual(plain(h.page.data.typeOptions.map(item => item.type)), ['all', 'walking', 'instant', 'learning', 'clapping', 'observation']);
   h.preferences.saveHiddenTypes([]);
   h.page.onShow();
   await new Promise(resolve => setImmediate(resolve));
@@ -149,7 +149,7 @@ test('opening the record filter rereads preferences and preserves a still-visibl
   h.preferences.saveHiddenTypes(['sitting', 'walking', 'instant', 'learning']);
   h.page.openTypePicker();
   assert.equal(h.page.data.showTypePicker, true);
-  assert.deepEqual(plain(h.page.data.typeOptions.map(item => item.type)), ['all', 'kindness', 'clapping']);
+  assert.deepEqual(plain(h.page.data.typeOptions.map(item => item.type)), ['all', 'kindness', 'clapping', 'observation']);
   assert.equal(h.page.data.type, 'kindness');
   assert.equal(h.page.data.typeIndex, 1);
   assert.equal(h.page.data.selectedDate, '2026-10-30');
@@ -215,16 +215,16 @@ test('returning under another account uses that account settings without overwri
   h.preferences.saveHiddenTypes(['kindness', 'clapping']);
   h.page.onShow();
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(plain(h.page.data.typeOptions.map(item => item.type)), ['all', 'sitting', 'walking', 'instant', 'learning']);
+  assert.deepEqual(plain(h.page.data.typeOptions.map(item => item.type)), ['all', 'sitting', 'walking', 'instant', 'learning', 'observation']);
   h.changeOwner({ openid: 'oz-owner', studentNumber: '001', bindingVersion: 'v1' });
   h.page.onShow();
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(plain(h.page.data.typeOptions.map(item => item.type)), ['all', 'sitting', 'instant', 'learning', 'kindness', 'clapping']);
+  assert.deepEqual(plain(h.page.data.typeOptions.map(item => item.type)), ['all', 'sitting', 'instant', 'learning', 'kindness', 'clapping', 'observation']);
   h.page.onHide();
 });
 
 test('all-hidden filters retain the all view and preserve hidden history, statistics and pending uploads', async () => {
-  const allTypes = ['sitting', 'walking', 'instant', 'learning', 'kindness', 'clapping'];
+  const allTypes = ['sitting', 'walking', 'instant', 'learning', 'kindness', 'clapping', 'observation'];
   const h = createPage({ hiddenTypes: allTypes,
     feed: () => ({ records: [{ id: 7, type: 'walking', recordDate: '2026-10-30', durationMinutes: 15 }] }),
     summary: () => ({ recordCount: 1, practiceDays: 1,
@@ -634,7 +634,8 @@ test('day statistics request complete all-practice totals independently of list 
     { type: 'walking', value: 42, unit: '分钟', records: 4 },
     { type: 'instant', value: 17, unit: '次', records: 5 },
     { type: 'learning', value: 63, unit: '分钟', records: 2 },
-    { type: 'clapping', value: 29, unit: '分钟', records: 4 }
+    { type: 'clapping', value: 29, unit: '分钟', records: 4 },
+    { type: 'observation', value: 0, unit: '条', records: 0 }
   ]);
   assert.equal(h.page.data.typeOptions.some(item => item.type === 'kindness'), false);
   assert.deepEqual(plain({ records: h.page.data.records, groups: h.page.data.groups,
@@ -656,7 +657,8 @@ test('day statistics omit hidden practices and count only visible completed prac
   assert.deepEqual(plain(h.page.data.dayStatsCards.map(({ type, value, records }) => ({ type, value, records }))), [
     { type: 'instant', value: 7, records: 0 },
     { type: 'learning', value: 0, records: 2 },
-    { type: 'clapping', value: 0, records: 0 }
+    { type: 'clapping', value: 0, records: 0 },
+    { type: 'observation', value: 0, records: 0 }
   ]);
   assert.equal(h.page.data.dayStatsRecordCount, 2);
   assert.equal(h.page.data.dayStatsPracticeCount, 2);
@@ -669,13 +671,13 @@ test('day statistics reread hidden and restored practices when reopening the sam
   ] }) });
   const event = { currentTarget: { dataset: { date: '2026-10-30' } } };
   await h.page.openDayStats(event);
-  assert.equal(h.page.data.dayStatsCards.length, 6);
+  assert.equal(h.page.data.dayStatsCards.length, 7);
   assert.equal(h.page.data.dayStatsRecordCount, 6);
   assert.equal(h.page.data.dayStatsPracticeCount, 2);
   h.page.closeDayStats();
   h.preferences.saveHiddenTypes(['walking', 'kindness']);
   await h.page.openDayStats(event);
-  assert.deepEqual(plain(h.page.data.dayStatsCards.map(item => item.type)), ['sitting', 'instant', 'learning', 'clapping']);
+  assert.deepEqual(plain(h.page.data.dayStatsCards.map(item => item.type)), ['sitting', 'instant', 'learning', 'clapping', 'observation']);
   assert.equal(h.page.data.dayStatsRecordCount, 0);
   assert.equal(h.page.data.dayStatsPracticeCount, 0);
   h.page.closeDayStats();
@@ -703,7 +705,7 @@ test('day statistics apply the latest visibility preferences when the request co
 });
 
 test('day statistics are empty with zero counts when every practice is hidden', async () => {
-  const h = createPage({ hiddenTypes: ['sitting', 'walking', 'instant', 'learning', 'kindness', 'clapping'],
+  const h = createPage({ hiddenTypes: ['sitting', 'walking', 'instant', 'learning', 'kindness', 'clapping', 'observation'],
     summary: () => ({ recordCount: 8, totals: [
       { type: 'walking', totalValue: 30, recordCount: 3 },
       { type: 'kindness', totalValue: 5, recordCount: 5 }
@@ -754,7 +756,7 @@ test('day statistics zero-fill missing practices and count practices by complete
   ] }) });
   assert.equal(h.page.data.groups.length, 0);
   await h.page.openDayStats({ currentTarget: { dataset: { date: '2026-10-30' } } });
-  assert.equal(h.page.data.dayStatsCards.length, 6);
+  assert.equal(h.page.data.dayStatsCards.length, 7);
   assert.equal(h.page.data.dayStatsPracticeCount, 2);
   assert.equal(h.page.data.dayStatsRecordCount, 1);
   for (const type of ['sitting', 'learning', 'kindness', 'clapping']) {

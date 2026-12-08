@@ -128,9 +128,13 @@ button.practice-picker-close-hover {
 }
 
 .practice-picker-options {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16rpx;
+}
+
+.practice-picker-four {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 button.practice-picker-option {
@@ -138,7 +142,7 @@ button.practice-picker-option {
   align-items: center;
   justify-content: space-between;
   box-sizing: border-box;
-  width: calc(50% - 8rpx);
+  width: 100%;
   min-height: 132rpx;
   margin: 0;
   padding: 20rpx 22rpx;
@@ -151,7 +155,17 @@ button.practice-picker-option {
 }
 
 button.practice-picker-option-all {
-  width: 100%;
+  grid-column: 1 / -1;
+}
+
+.practice-picker-entry .practice-picker-option {
+  min-height: 100rpx;
+  padding: 6rpx 10rpx;
+  text-align: center;
+}
+
+.practice-picker-four .practice-picker-option-name {
+  font-size: 25rpx;
 }
 
 button.practice-picker-option-selected {
@@ -169,7 +183,12 @@ button.practice-picker-option-hover {
 }
 
 .practice-picker-option-name {
-  display: block;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  word-break: break-all;
   font-size: 28rpx;
   font-weight: 500;
   line-height: 1.5;
@@ -242,12 +261,15 @@ button.practice-picker-option-hover {
 }
 
 .practice-picker-footer {
+  display: flex;
+  gap: 14rpx;
   flex: none;
   padding: 24rpx 0 20rpx;
 }
 
 button.practice-picker-settings {
   display: flex;
+  flex: 1;
   align-items: center;
   justify-content: center;
   gap: 14rpx;

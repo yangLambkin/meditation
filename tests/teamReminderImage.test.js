@@ -285,6 +285,7 @@ test('stalled avatars share a seven-second budget and late responses cannot redr
   const module = { exports: {} };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../miniprogram/subpackages/team/utils/reminderImage.js'), 'utf8'), {
     require: request => {
+      if (request === '../../../utils/practicePreferences.js') return require('../miniprogram/utils/practicePreferences.js');
       assert.equal(request, '../../../utils/avatar.js');
       return require('../miniprogram/utils/avatar.js');
     },
@@ -375,11 +376,13 @@ test('invalid reports, empty lists and qualified members cannot produce an image
 });
 
 test('count practice reminder images display count units in the goal and shortfall', async () => {
-  const h = harness();
-  await h.generate([member('同学', { statusLabel: '数量不足' })], { report: { ...report, unit: '件', practiceType: 'kindness' } });
-  assert.equal(h.text.some(item => item.value === '距离目标还差 34 件'), true);
-  assert.equal(h.text.some(item => item.value === ' / 60 件'), true);
-  assert.equal(h.text.some(item => item.value.includes('分钟')), false);
+  for (const [practiceType, unit] of [['kindness', '件'], ['observation', '条']]) {
+    const h = harness();
+    await h.generate([member('同学', { statusLabel: '数量不足' })], { report: { ...report, unit, practiceType } });
+    assert.equal(h.text.some(item => item.value === `距离目标还差 34 ${unit}`), true);
+    assert.equal(h.text.some(item => item.value === ` / 60 ${unit}`), true);
+    assert.equal(h.text.some(item => item.value.includes('分钟')), false);
+  }
 });
 
 const multiReport = { businessDate: '2026-09-21', multiPractice: true, settings: { dailyGoalMinutes: 1 } };

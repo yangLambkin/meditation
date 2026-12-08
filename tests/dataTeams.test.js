@@ -271,6 +271,16 @@ test('multi-practice creation confirms every rule and shows all tags without cha
   await assert.rejects(oldServer.run('createTeam', { name: 'a', practiceType: 'instant', practices: input, operationKey: 'multi-retry-key' }), /全部功课配置/);
 });
 
+test('teams can use all seven system practices with observation as their default', async () => {
+  const types = ['observation', 'sitting', 'walking', 'instant', 'learning', 'kindness', 'clapping'];
+  const practices = types.map(practiceType => ({ practiceType, practiceStartDate: null, dailyGoal: null }));
+  const h = harness({ handler: () => makeTeam({ practiceType: 'observation', unit: '条', practices, dailyGoal: null }) });
+  const result = await h.run('createTeam', { name: '共修观察', practices, operationKey: 'all-seven-practices' });
+  assert.deepEqual(h.calls[0].data.practices, practices);
+  assert.equal(result.data.team.practiceTypeName, '我看见');
+  assert.equal(result.data.team.practices[0].unit, '条');
+});
+
 test('editing a secondary practice retains default scalar rules and checks full server confirmation', async () => {
   const h = harness({ handler(path, input) {
     return input.method === 'PUT' ? multiTeam({ practices: input.data.practices.map(item => ({ ...item,

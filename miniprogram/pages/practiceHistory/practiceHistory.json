@@ -5,6 +5,7 @@
   "enablePullDownRefresh": true,
   "onReachBottomDistance": 120,
   "usingComponents": {
-    "practice-picker": "/components/practice-picker/practice-picker"
+    "practice-picker": "/components/practice-picker/practice-picker",
+    "custom-record-form": "/components/custom-record-form/custom-record-form"
   }
 }

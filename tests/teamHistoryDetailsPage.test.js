@@ -68,6 +68,7 @@ function createPage({ query = { teamId: 'team-a' }, cloud, account = 'viewer', n
         calls.cloud.push(plain({ name: 'teamManager', data: { type, data } }));
         return cloud ? cloud(data, calls.cloud.length) : Promise.resolve(success(details()));
       } };
+      if (name.endsWith('/teamPracticeSelection.js')) return require('../miniprogram/utils/teamPracticeSelection.js');
       return name.endsWith('/practicePreferences.js') ? require('../miniprogram/utils/practicePreferences.js') : dateModule.exports;
     },
     Page(value) { definition = value; },

@@ -2,13 +2,12 @@ const { callTeam, isDataTeam, uploadTeamIcon, isDataTeamIcon, getViewerKey } = r
 const { getBusinessDate } = require('../../../../utils/dateUtil.js');
 const teamManager = require('../../../../utils/teamManager.js');
 const { PRACTICES } = require('../../../../utils/practicePreferences.js');
-const { practiceDraft, selectionOptions, practiceCards, stablePracticeOrder } = require('../../../../utils/teamPracticeSelection.js');
+const { maxGoal, practiceDraft, selectionOptions, practiceCards, stablePracticeOrder } = require('../../../../utils/teamPracticeSelection.js');
 const contentSec = require('../../../../utils/contentSec.js');
 const { selectReminderMembers } = require('../../utils/reminderText.js');
 const { createReminderImage } = require('../../utils/reminderImage.js');
 const DAY_MS = 24 * 60 * 60 * 1000;
 const practiceConfig = type => PRACTICES.find(item => item.type === type) || PRACTICES[0];
-const maxGoal = type => type === 'instant' ? 1000000 : type === 'kindness' ? 100000 : 1440;
 const statusLabels = { not_practiced: '尚未练习', below_goal: '时长不足', qualified: '已达标', practiced: '已练习' };
 
 // 练习日按北京时间 02:00 切换；页面统计日期仍以云端报告为准。
@@ -755,7 +754,7 @@ Page({
       draftSelectionOptions: selectionOptions(draftPractices, lockedTypes), draftPracticeCards: practiceCards(draftPractices, '启用日起'), draftLockedPracticeTypes: lockedTypes,
       draftPractices, draftPracticeType, draftPracticeIndex: Math.max(0, draftPractices.findIndex(item => item.practiceType === draftPracticeType)),
       draftUnit: practiceConfig(draftPracticeType).unit, draftGoalMax: maxGoal(draftPracticeType),
-      draftGoalPresets: ['instant', 'kindness'].includes(draftPracticeType) ? [1, 3, 10] : [20, 30, 60],
+      draftGoalPresets: practiceDraft({ practiceType: practiceConfig(draftPracticeType).type }).presets,
       availablePractices: isDataTeam(this.data.teamId) ? PRACTICES.filter(item => !draftPractices.some(row => row.practiceType === item.type)) : [],
       draftName: team.name || '', draftDescription: team.description || '', draftIcon: team.icon || '/images/icons/team.png',
       draftStartDate: settings.practiceStartDate || '',

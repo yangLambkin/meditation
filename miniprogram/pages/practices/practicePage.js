@@ -3,6 +3,7 @@ const practiceQueue = require('../../utils/practiceQueue.js');
 const practiceAuth = require('../../utils/practiceAuth.js');
 const practiceConfig = require('../../utils/practiceConfig.js');
 const practiceEntry = require('../../utils/practiceEntry.js');
+const customPracticeApi = require('../../utils/customPracticeApi.js');
 const practicePreferences = require('../../utils/practicePreferences.js');
 const practiceDay = require('../../utils/practiceDay.js');
 const practiceSitting = require('../../utils/practiceSitting.js');
@@ -16,6 +17,7 @@ const TYPE_MAP = TYPES.reduce((map, item) => { map[item.type] = item; return map
 const BEIJING_OFFSET = 8 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const FORM_DATE_WINDOW_DAYS = 14;
+const CUSTOM_TOTAL_BATCH_SIZE = 4;
 const RECORD_PREVIEW_LENGTH = 30;
 const SHARE_TITLE = '功课记录 · 觉察日常，记录成长';
 const SHARE_IMAGE = '/images/practice-share.png';
@@ -61,6 +63,7 @@ function readFailure(error, fallback) {
   return { title: '暂时无法读取', message: message(error, fallback), requiresBinding: false, actionText: '重新加载' };
 }
 function quantity(record) {
+  if (record.type === 'observation') return 1;
   return Number(record.type === 'instant' ? record.count : record.type === 'kindness' ? record.quantity || record.deedCount || 1 : record.durationMinutes) || 0;
 }
 function recordPreview(record) {
@@ -167,10 +170,12 @@ function makeYearMonths(year, daily, type) {
 function uniqueId() { return `practice_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`; }
 
 module.exports = function createPracticePage(screen = 'home') { return {
+  ...practiceEntry.pickerMethods,
   data: {
     screen, homeCards: [], recentRecords: [], recentGroups: [], recentStart: '', todayLabel: '', homeRecentDays: 3,
     homeLoading: false, homeLoaded: false, homeError: '', homeFailure: null,
     todayLoading: false, todayLoaded: false, todayError: '', todayFailure: null,
+    homeCardsReady: false, customError: '', recordContext: null,
     typeOptions: [TYPES[0]], typeIndex: 0, type: 'all', showTypePicker: false, month: '', monthLabel: '', monthEnd: '', today: '', displayToday: '', selectedDate: '', view: 'detail',
     records: [], groups: [], nextCursor: '', loading: false, loadingMore: false, loaded: false, error: '', feedFailure: null,
     summary: null, summaryError: '', summaryFailure: null, summaryLoading: false, monthCards: [], allTimeCards: [], calendar: [], trend: [], trendMax: 0, trendWidth: 0,
@@ -206,13 +211,13 @@ module.exports = function createPracticePage(screen = 'home') { return {
     if (this._owner && this._owner !== currentOwner) {
       this._generation = (this._generation || 0) + 1;
       this._todayStats = null;
-      this.setData({ showForm: false, detail: null, records: [], groups: [], summary: null,
+      this.setData({ showForm: false, recordContext: null, detail: null, records: [], groups: [], summary: null,
         recentRecords: [], recentGroups: [], homeCards: [],
         error: '', summaryError: '', feedFailure: null, summaryFailure: null });
     }
     this._owner = currentOwner;
     this.syncDisplayDate();
-    this.refreshTypeOptions();
+    if (screen === 'history') this.refreshTypeOptions();
     this.setData({ ...formDateBounds(this.data.formEditing), monthEnd: monthEnd(this.data.month) });
     if (this._stopPracticeDayWatch) this._stopPracticeDayWatch();
     this._stopPracticeDayWatch = practiceDay.watchPracticeDate(() => {
@@ -238,6 +243,7 @@ module.exports = function createPracticePage(screen = 'home') { return {
     }
   },
   onHide() {
+    if (this.data.showEntryPicker) this.closeEntryPicker();
     this._visible = false;
     if (this._stopPracticeDayWatch) this._stopPracticeDayWatch();
     this._stopPracticeDayWatch = null;
@@ -276,7 +282,7 @@ module.exports = function createPracticePage(screen = 'home') { return {
   },
   async refreshHome() {
     this.syncDisplayDate();
-    this.refreshTypeOptions();
+    this.refreshTypeOptions(true);
     const generation = this._generation = (this._generation || 0) + 1;
     const { displayToday: today, recentStart } = this.data;
     this._homePreferenceKey = visiblePracticeKey();
@@ -289,11 +295,69 @@ module.exports = function createPracticePage(screen = 'home') { return {
         homeError: failure.message, homeFailure: failure, todayError: failure.message, todayFailure: failure });
       return;
     }
-    if (!this.data.homeCards.length) {
+    const customLoad = this.loadHomeCustomPractices(generation);
+    if (this.data.typeOptions.length === 1) {
       this.setData({ homeLoading: false, todayLoading: false });
-      return;
+      return customLoad;
     }
-    await Promise.all([this.loadHomeFeed(generation, recentStart, today), this.loadTodaySummary(generation, today)]);
+    await Promise.all([customLoad, this.loadHomeFeed(generation, recentStart, today), this.loadTodaySummary(generation, today)]);
+  },
+  async loadHomeCustomPractices(generation) {
+    const owner = practiceAuth.getOwner();
+    if (!owner) return;
+    const account = ownerKey();
+    const current = () => this.homeRequestCurrent(generation, account);
+    const practiceDate = this.data.displayToday;
+    const calendarDate = dateUtil.getCalendarDate();
+    this.setData({ customError: '' });
+    try {
+      const practices = await customPracticeApi.list(owner, 'active', { refresh: true });
+      if (!current()) return;
+      const emptyIds = new Set(practices.filter(item => item.recordCount === 0).map(item => item.id));
+      const entries = this.homeCustomEntries(owner, practices, emptyIds);
+      this._customEntries = entries;
+      this.updateHomeCards();
+      const toLoad = entries.filter(item => !emptyIds.has(item.practiceId));
+      for (let start = 0; start < toLoad.length; start += CUSTOM_TOTAL_BATCH_SIZE) {
+        const batch = toLoad.slice(start, start + CUSTOM_TOTAL_BATCH_SIZE);
+        const values = await Promise.all(batch.map(item =>
+          customPracticeApi.todayValue(owner, item.practiceId, practiceDate, calendarDate).catch(error => {
+            if (readFailure(error).requiresBinding) throw error;
+            return null;
+          })));
+        if (!current()) return;
+        batch.forEach((item, index) => {
+          item.value = values[index];
+          item.totalError = item.value === null;
+        });
+        this.updateHomeCards();
+      }
+      this.setData({ customError: entries.some(item => item.totalError) ? '部分自定义功课的今日累计暂未载入。' : '' });
+    } catch (error) {
+      if (!this.homeRequestCurrent(generation, account)) return;
+      const failure = readFailure(error, '暂时无法读取自定义功课');
+      this._customEntries = failure.requiresBinding ? [] : this.cachedHomeCustomEntries() || [];
+      this.updateHomeCards();
+      this.setData({ customError: failure.message });
+    }
+  },
+  homeCustomEntries(owner, practices, emptyIds = new Set()) {
+    const previous = new Map((this._customEntries || []).map(item => [item.practiceId, item]));
+    return customPracticeApi.getVisibleEntries(owner, practices).map(item => {
+      const last = previous.get(item.practiceId);
+      const value = last && last.unit === item.unit ? last.value : null;
+      return { ...item, value: emptyIds.has(item.practiceId) ? 0 : value };
+    });
+  },
+  cachedHomeCustomEntries() {
+    const owner = this._homeContextKey && practiceAuth.getOwner();
+    if (!owner) return [];
+    try {
+      const cached = customPracticeApi.getCachedActivePractices(owner);
+      return cached && this.homeCustomEntries(owner, cached);
+    } catch (_) {
+      return null;
+    }
   },
   syncDisplayDate() {
     const displayToday = practiceDay.getPracticeDate();
@@ -321,8 +385,10 @@ module.exports = function createPracticePage(screen = 'home') { return {
     const [, month, day] = today.split('-').map(Number);
     this._todayStats = null;
     this._homeFeedRecords = [];
+    this._customEntries = null;
     this.setData({ displayToday: today, recentStart, homeRecentDays, todayLabel: `${month}月${day}日`,
       records: [], recentRecords: [], recentGroups: [],
+      homeCards: [], homeCardsReady: false, customError: '',
       homeLoaded: false, homeError: '', homeFailure: null,
       todayLoaded: false, todayError: '', todayFailure: null });
     return true;
@@ -332,11 +398,17 @@ module.exports = function createPracticePage(screen = 'home') { return {
     this._homeCardOwner = ownerKey();
     try { this._homeCardAccount = practicePreferences.currentAccountKey(); }
     catch (_) { this._homeCardAccount = null; }
-    const homeCards = metricCards(this._todayStats).filter(card => visible.has(card.type))
-      .map(card => ({ ...card, valueLabel: quantityLabel(card.value) }));
     const todayLoaded = this._todayStats !== null;
-    if (JSON.stringify(homeCards) !== JSON.stringify(this.data.homeCards) || todayLoaded !== this.data.todayLoaded) {
-      this.setData({ homeCards, todayLoaded });
+    const homeCardsReady = this._customEntries !== null;
+    const homeCards = !homeCardsReady ? [] : metricCards(this._todayStats).filter(card => visible.has(card.type))
+      .concat(this._customEntries)
+      .map(card => {
+        const loaded = card.practiceId ? card.value != null : todayLoaded;
+        return { ...card, loaded, valueLabel: loaded ? quantityLabel(card.value) : '—' };
+      });
+    if (JSON.stringify(homeCards) !== JSON.stringify(this.data.homeCards) || todayLoaded !== this.data.todayLoaded ||
+        homeCardsReady !== this.data.homeCardsReady) {
+      this.setData({ homeCards, homeCardsReady, todayLoaded });
     }
   },
   updateHomeRecords(records) {
@@ -418,7 +490,7 @@ module.exports = function createPracticePage(screen = 'home') { return {
     }
   },
   openPracticeCard(event) {
-    if (!this.data.enabled || this.data.formBusy) return;
+    if (!this.data.enabled || this.data.formBusy || this.data.recordContext) return;
     let account;
     try { account = practicePreferences.currentAccountKey(); } catch (_) {}
     if (!account || account !== this._homeCardAccount || ownerKey() !== this._homeCardOwner) {
@@ -426,6 +498,15 @@ module.exports = function createPracticePage(screen = 'home') { return {
       return;
     }
     const type = event.currentTarget.dataset.type;
+    if (!this.data.homeCards.some(card => card.type === type)) return;
+    const personal = this._customEntries.find(item => item.type === type);
+    if (personal) {
+      if (!practiceEntry.openCustomRecord(this, practiceAuth.getOwner(), personal)) {
+        this._customEntries = this._customEntries.filter(item => item !== personal);
+        this.updateHomeCards();
+      }
+      return;
+    }
     if (!practicePreferences.getVisiblePractices().some(item => item.type === type)) {
       this.updateHomeCards();
       wx.showToast({ title: '功课入口已更新，请重新选择', icon: 'none' });
@@ -480,7 +561,7 @@ module.exports = function createPracticePage(screen = 'home') { return {
       this.setData({ summary, monthCards, allTimeCards,
         recordCount, practiceDays: Number(month.practiceDays || month.days || 0),
         overviewTotal: selectedCard && selectedCard.value || 0,
-        overviewUnit, overviewLabel: overviewUnit === '次' ? '累计次数' : overviewUnit === '件' ? '累计件数' : overviewUnit === '分钟' ? '累计时间' : '',
+        overviewUnit, overviewLabel: ({ 次: '累计次数', 件: '累计件数', 分钟: '累计时间', 条: '累计条数' })[overviewUnit] || '',
         selectedMonthTotal: type === 'all' ? recordCount : selectedCard && selectedCard.value || 0,
         selectedMonthUnit: type === 'all' ? '条' : overviewUnit,
         allTimeRecordCount: Number(allTime.recordCount || allTime.records || 0), allTimePracticeDays: Number(allTime.practiceDays || allTime.days || 0),
@@ -502,7 +583,7 @@ module.exports = function createPracticePage(screen = 'home') { return {
     this.setData({ loadingMore: true });
     return this.loadFeed(this._generation, this.data.nextCursor);
   },
-  refreshTypeOptions() {
+  refreshTypeOptions(restoreCustom = false) {
     const typeOptions = [TYPES[0], ...practicePreferences.getVisiblePractices()];
     const selectedIndex = typeOptions.findIndex(item => item.type === this.data.type);
     const changed = selectedIndex < 0;
@@ -510,6 +591,7 @@ module.exports = function createPracticePage(screen = 'home') { return {
       ...(changed ? { type: 'all', selectedDate: '' } : {}) });
     const homeContextChanged = screen === 'home' && this.syncHomeContext();
     if (screen === 'home') {
+      if (homeContextChanged || restoreCustom) this._customEntries = this.cachedHomeCustomEntries();
       this.updateHomeCards();
       if (this.data.homeLoaded) this.updateHomeRecords(this._homeFeedRecords);
     }
@@ -713,7 +795,7 @@ module.exports = function createPracticePage(screen = 'home') { return {
     finally { this.setData({ pendingActionId: '' }); this.refreshPending(); }
   },
   choosePractice() {
-    practiceEntry.choosePractice(type => {
+    practiceEntry.choosePractice(this, type => {
       if (type === 'sitting') return this.openSittingForm();
       this.openForm(type);
     });
@@ -808,6 +890,11 @@ module.exports = function createPracticePage(screen = 'home') { return {
       throw new Error('只能记录最近14天（含今天）的功课，请重新选择发生日期');
     }
     const occurredAt = !this._formTimeEdited && this._formOccurredAt || `${recordDate} ${time}:00`;
+    if (type === 'observation') {
+      const content = this.data.formContent.trim();
+      if (!content || content.length > 5000) throw new Error('请填写 1 至 5000 字的观察内容');
+      return { recordDate, occurredAt, content };
+    }
     const reflection = this.data.formReflection.trim();
     if (reflection.length > this.data.formMaxReflection) throw new Error(`感悟不能超过 ${this.data.formMaxReflection} 字`);
     const payload = { recordDate, ...(occurredAt ? { occurredAt } : {}), reflection };
@@ -934,7 +1021,11 @@ module.exports = function createPracticePage(screen = 'home') { return {
   openDetail(event) {
     if (this.data.deleting || this.data.formBusy || this.data.showForm) return;
     const record = this.data.records.find(item => item.key === event.currentTarget.dataset.key);
-    if (record) { this._detailOwner = ownerKey(); this.setData({ detail: record }); }
+    if (record) {
+      this._detailOwner = ownerKey();
+      this.setData({ detail: { ...record, contentLabel: record.type === 'observation' ? '观察内容' : '善事内容',
+        showReflection: record.type !== 'observation' } });
+    }
   },
   showRecordActions(event) {
     if (!event || event.type !== 'longpress') return;

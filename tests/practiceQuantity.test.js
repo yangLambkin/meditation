@@ -88,3 +88,56 @@ test('a validation response after an unknown outcome retains the frozen request'
   assert.equal(h.page.data.formValue, '8');
   assert.equal(sent[0].requestId, sent[1].requestId);
 });
+
+test('observation validates the text, saves a content-only snapshot and edits the original record', async () => {
+  const writes = [];
+  const record = { type: 'observation', id: 19, recordDate: '2026-10-01', occurredAt: '2026-10-01 09:20:41', content: '看到原来的自己' };
+  const capture = method => async (...args) => { writes.push({ method, args: JSON.parse(JSON.stringify(args)) }); return { id: 19, deleted: method === 'delete' }; };
+  const h = createPage({
+    feed: () => ({ records: [record] }),
+    queueFactory: persistedQueue({ create: capture('create'), update: capture('update'), remove: capture('delete') })
+  });
+  h.page.openForm('observation');
+  for (const content of ['  ', '字'.repeat(5001)]) {
+    h.page.onFormContent({ detail: { value: content } });
+    await h.page.saveForm();
+    assert.match(h.page.data.formError, /5000/);
+    assert.equal(h.page.data.formContent, content);
+    assert.equal(writes.length, 0);
+  }
+  const content = '见'.repeat(5000);
+  h.page.onFormContent({ detail: { value: content } });
+  await h.page.saveForm();
+  assert.deepEqual(writes[0].args.slice(0, 2), ['observation', { recordDate: '2026-10-31', occurredAt: '2026-10-31 12:30:37', content }]);
+  const result = h.page.data.records[0];
+  assert.deepEqual([result.typeName, result.quantity, result.unit, result.preview], ['我看见', 1, '条', record.content]);
+
+  h.page.openDetail({ currentTarget: { dataset: { key: result.key } } });
+  h.page.editDetail();
+  assert.equal(h.page.data.formContent, record.content);
+  h.page.onFormContent({ detail: { value: '  看到此刻的变化  ' } });
+  await h.page.saveForm();
+  assert.deepEqual(writes[1].args.slice(0, 3), ['observation', 19, {
+    recordDate: record.recordDate, occurredAt: record.occurredAt, content: '看到此刻的变化'
+  }]);
+  h.page.openDetail({ currentTarget: { dataset: { key: result.key } } });
+  h.page.deleteDetail();
+  await h.calls.modal.at(-1).success({ confirm: true });
+  assert.deepEqual(writes[2].args.slice(0, 2), ['observation', 19]);
+  assert.deepEqual(writes.map(write => write.method), ['create', 'update', 'delete']);
+  assert.equal(h.queue.getPending().length, 0);
+});
+
+test('observation totals, calendar and trend count each observation as one entry', async () => {
+  const totals = [{ type: 'observation', totalValue: 3, recordCount: 3, unit: '条' }];
+  const h = createPage({ summary: () => ({ totals, recordCount: 3, practiceDays: 1,
+    daily: [{ date: '2026-10-30', totals, recordCount: 3 }], allTime: { totals, recordCount: 3, practiceDays: 1 } }) });
+  h.page.setData({ type: 'observation' });
+  await h.page.refresh();
+  assert.equal(h.page.data.overviewLabel, '累计条数');
+  assert.equal(h.page.data.overviewUnit, '条');
+  assert.equal(h.page.data.overviewTotal, 3);
+  assert.equal(h.page.data.calendar.flat().find(day => day.date === '2026-10-30').value, 3);
+  assert.equal(h.page.data.trend.find(day => day.date === '2026-10-30').value, 3);
+  assert.equal(h.page.data.allTimeCards.find(card => card.type === 'observation').value, 3);
+});

@@ -1,6 +1,7 @@
 const api = require('./practiceApi.js');
 const auth = require('./practiceAuth.js');
 const config = require('./practiceConfig.js');
+const { PRACTICES } = require('./practicePreferences.js');
 const STORAGE_KEY = 'practice_outbox_v1';
 const listeners = new Set();
 let running = null;
@@ -50,7 +51,7 @@ function append(task) {
   return copy(task);
 }
 function enqueuePractice({ type, operation, recordId, payload, requestId }) {
-  if (!['walking', 'instant', 'learning', 'kindness', 'clapping'].includes(type)) throw failure('INVALID_TYPE', '功课类型无效');
+  if (type === 'sitting' || !PRACTICES.some(item => item.type === type)) throw failure('INVALID_TYPE', '功课类型无效');
   if (!['create', 'update', 'delete'].includes(operation)) throw failure('INVALID_OPERATION', '功课操作无效');
   const owner = ownerForTask(auth.getOwner()), request = requestId || id();
   const taskId = id();
