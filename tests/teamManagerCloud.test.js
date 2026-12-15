@@ -26,6 +26,8 @@ function harness(initial = {}, options = {}) {
     return Object.entries(filter).every(([key, value]) => {
       if (key === '$or') return value.some(condition => matches(row, condition));
       if (value && value.inValues) return value.inValues.includes(row[key]);
+      if (value && value.neq !== undefined) return row[key] !== value.neq;
+      if (value && value.exists !== undefined) return Object.hasOwn(row, key) === value.exists;
       if (value && value.regex !== undefined) return new RegExp(value.regex, value.options).test(row[key]);
       if (value && value.bounds) return value.bounds.every(bound => bound.kind === 'gt' ? row[key] > bound.value :
         bound.kind === 'gte' ? row[key] >= bound.value : row[key] <= bound.value);
@@ -123,7 +125,11 @@ function harness(initial = {}, options = {}) {
   }
   const bound = (kind, value) => ({ bounds: [{ kind, value }], and(other) { return { bounds: [...this.bounds, ...other.bounds] }; } });
   const database = {
-    command: { gt: value => bound('gt', value), gte: value => bound('gte', value), lte: value => bound('lte', value), in: values => ({ inValues: values }) },
+    command: {
+      gt: value => bound('gt', value), gte: value => bound('gte', value), lte: value => bound('lte', value),
+      in: values => ({ inValues: values }), neq: value => ({ neq: value }), exists: value => ({ exists: value }),
+      and: conditions => Object.assign({}, ...conditions), or: conditions => ({ $or: conditions })
+    },
     serverDate: () => new FixedDate(),
     RegExp: value => ({ regex: value.regexp, options: value.options }),
     collection: name => collection(stored, name, false),
@@ -815,6 +821,69 @@ function practiceRecord(id, openid, date, duration, timestamp) {
   return { _id: id, _openid: openid, date, duration, ...(timestamp === undefined ? {} : { timestamp }),
     experience: ['private experience'], textPreview: 'private journal' };
 }
+
+test('today report for 500 members fetches only today across 10,000 normalized historical records', async () => {
+  const members = ['owner', ...Array.from({ length: 499 }, (_, i) => `member-${i}`)];
+  const records = members.flatMap(id => Array.from({ length: 21 }, (_, i) => {
+    const timestamp = NOW - i * 86400000;
+    return { _id: `${id}-${i}`, _openid: id, businessDayVersion: 2,
+      date: new Date(timestamp).toISOString().slice(0, 10), timestamp, duration: 20 };
+  }));
+  const rows = [];
+  const app = harness({ teams: [team({ members, practiceStartDate: '2026-08-01' })], meditation_records: records }, {
+    afterQuery({ name, data }) {
+      if (name === 'meditation_records') rows.push(...data);
+    }
+  });
+  const result = await app.call('getTeamPracticeReport', { teamId: 'team', scope: 'today' });
+  assert.equal(result.success, true);
+  assert.equal(result.data.scope, 'today');
+  assert.equal(result.data.summary.qualifiedCount, 500);
+  assert.equal(result.data.members.length, 500);
+  assert.ok(result.data.members.every(member => member.todayMinutes === 20 && member.todayPracticeCount === 1));
+  assert.equal(app.reads.filter(read => read.name === 'meditation_records').length, 25);
+  assert.equal(rows.length, 500);
+  assert.ok(rows.every(record => record.date === '2026-09-17'));
+  assert.equal(result.data.history, undefined);
+  assert.equal(result.data.overview.totalPracticeCount, undefined);
+  assert.equal(result.data.members[0].totalMinutes, undefined);
+  assert.equal(result.data.members[0].totalPracticeCount, undefined);
+});
+
+test('today report agrees with full report across pages, legacy timestamps, manual dates and the 02:00 boundary', async () => {
+  const records = Array.from({ length: 101 }, (_, i) => practiceRecord(`r-${i}`, 'member', '2026-09-17', 0.1, NOW));
+  records.push(
+    practiceRecord('previous', 'owner', '2026-09-17', 100, '2026-09-17T01:59:59+08:00'),
+    practiceRecord('exact', 'owner', '2026-09-01', 8, '2026-09-17T02:00:00+08:00'),
+    { ...practiceRecord('string', 'owner', 'wrong', 5, String(NOW)), businessDayVersion: 1 },
+    practiceRecord('numeric', 'owner', '2026-08-01', 3, NOW),
+    practiceRecord('date-only', 'owner', '2026-09-17', 4),
+    { ...practiceRecord('manual', 'member', '2026-09-17', 1, NOW - 86400000), source: 'manual', businessDayVersion: 2 },
+    { ...practiceRecord('manual-prior', 'absent', '2026-09-15', 40, NOW), dateSource: 'manual', businessDayVersion: 2 },
+    practiceRecord('future', 'absent', '2026-09-17', 50, NOW + 1),
+    practiceRecord('outsider', 'stranger', '2026-09-17', 60, NOW)
+  );
+  const app = harness({ teams: [team({ members: ['owner', 'member', 'absent'], deputyLeaders: ['member'] })],
+    users: [{ _id: 'profile', _openid: 'member', nickName: '同修', avatarUrl: 'cloud://member' }], meditation_records: records });
+  const args = { teamId: 'team', scope: 'today' };
+  assert.equal((await app.call('getTeamPracticeReport', args, 'stranger')).success, false);
+  assert.equal(app.reads.filter(read => ['users', 'meditation_records'].includes(read.name)).length, 0);
+  const today = (await app.call('getTeamPracticeReport', args, 'member')).data;
+  const reads = app.reads.filter(read => read.name === 'meditation_records');
+  assert.equal(reads.length, 2);
+  assert.ok(reads[1].filter._id && reads[1].filter.$or);
+  const full = (await app.call('getTeamPracticeReport', { teamId: 'team' }, 'member')).data;
+  for (const field of ['businessDate', 'nextResetAt', 'settings', 'creator', 'deputyLeaders', 'summary']) {
+    assert.deepEqual(today[field], full[field], field);
+  }
+  assert.deepEqual(today.members, full.members.map(({ openid, nickname, avatarUrl, isCreator, isDeputy, role,
+    todayMinutes, todayStatus, todayPracticeCount }) => ({ openid, nickname, avatarUrl, isCreator, isDeputy, role,
+    todayMinutes, todayStatus, todayPracticeCount })));
+  assert.equal(today.members[0].todayMinutes, 20);
+  assert.equal(today.members[1].todayPracticeCount, 102);
+  assert.deepEqual(today.overview, { memberCount: 3, activeMemberCount: 2, activityRate: 67 });
+  assert.doesNotMatch(JSON.stringify(today), /private/);
+});
 
 test('practice report sums same-day sessions, keeps today separate, and counts qualified/below/missed historical days', async () => {
   const initialTeam = team({ members: ['owner', 'member', 'absent'], practiceStartDate: '2026-09-14', dailyGoalMinutes: 20 });

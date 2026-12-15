@@ -113,3 +113,4 @@
     </button>
   </view>
 </view>
+<student-binding-reminder />

@@ -84,3 +84,4 @@
     <text wx:if="{{nextCursor && itemCount}}" class="pagination-note">已加载 {{itemCount}} 人次，上拉查看更多</text>
   </view>
 </view>
+<student-binding-reminder />

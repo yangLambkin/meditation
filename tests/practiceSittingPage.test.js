@@ -82,6 +82,18 @@ test('failed sitting saves preserve fields and retry the same payload with the s
   assert.equal(h.page.data.showForm, false);
 });
 
+test('tapping a recent sitting opens a read-only detail and offers the original history', async () => {
+  const h = setup({ screen: 'home' });
+  await h.page.refresh();
+  h.page.openDetail({ type: 'tap', currentTarget: event.currentTarget });
+  assert.equal(h.page.data.detail.quantity, mirrorRecord.durationMinutes);
+  assert.equal(h.page.data.detail.reflection, mirrorRecord.reflection);
+  assert.equal(h.page.data.detail.canEdit, false);
+  assert.equal(h.page.data.detail.canDelete, false);
+  h.page.openOriginalRecord();
+  assert.equal(h.calls.navigation[0].url, '/pages/history/history?date=2026-10-29');
+});
+
 test('sitting detail actions use the same local editor and source deletion flow', async () => {
   const h = setup();
   await h.page.refresh();

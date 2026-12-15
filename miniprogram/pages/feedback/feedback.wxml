@@ -46,3 +46,4 @@
     <button wx:if="{{nextCursor}}" class="secondary-button" disabled="{{loading}}" bindtap="loadMoreFeedback">加载更多</button>
   </block>
 </view>
+<student-binding-reminder />

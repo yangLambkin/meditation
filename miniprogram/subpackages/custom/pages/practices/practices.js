@@ -8,11 +8,11 @@ function listView(owner, definitions) {
     const group = item.archivedAt ? archived : active;
     group.push({ ...api.managementDefinition(item), showInRecords: !hiddenIds.has(item.id) });
   }
-  return { practices: active.concat(archived), listLoaded: true };
+  return { practices: active.concat(archived), activeCount: active.length, listLoaded: true };
 }
 
 Page(customPage({
-  data: { practices: [], listLoaded: false, editId: 0, name: '', mode: 'count', unit: '次', locked: false },
+  data: { practices: [], activeCount: 0, listLoaded: false, editId: 0, name: '', mode: 'count', unit: '次', locked: false },
 
   initialView(owner) {
     if (!owner) return {};
@@ -28,6 +28,7 @@ Page(customPage({
     return listView(owner, definitions);
   },
   afterRead() {
+    if (this.data.managing && !this.data.practices.length) this.setData({ managing: false });
     if (!this.data.editing || !this.data.editId) return;
     const item = this.data.practices.find(practice => practice.id === this.data.editId);
     if (item && item.hasRecords !== this.data.locked) {
@@ -36,6 +37,13 @@ Page(customPage({
   },
   selected(event) {
     return this.data.practices.find(item => item.id === Number(event.currentTarget.dataset.id));
+  },
+  openPracticeSettings() {
+    const route = 'pages/practiceSettings/practiceSettings';
+    const pages = getCurrentPages();
+    const previous = pages[pages.length - 2];
+    if (previous && previous.route === route) return wx.navigateBack({ delta: 1 });
+    wx.navigateTo({ url: '/' + route });
   },
   onVisibilityChange(event) {
     const owner = this.currentOwner();

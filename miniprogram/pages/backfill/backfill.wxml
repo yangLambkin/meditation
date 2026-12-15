@@ -141,3 +141,4 @@
     <button wx:if="{{adminCursor}}" class="secondary-button" disabled="{{adminLoading}}" bindtap="loadMoreAdminRequests">加载更多申请</button>
   </block>
 </view>
+<student-binding-reminder />

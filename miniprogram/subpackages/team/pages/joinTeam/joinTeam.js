@@ -1,7 +1,7 @@
 const { callTeam, getViewerKey, getDataOwner, isDataTeam } = require('../../../../utils/teamGateway.js');
 const teamManager = require('../../../../utils/teamManager.js');
 const { PRACTICES } = require('../../../../utils/practicePreferences.js');
-const { getPendingInvitation, savePendingInvitation, clearPendingInvitation, restoreDataBinding } = require('../../../../utils/teamInvitation.js');
+const { getPendingInvitation, savePendingInvitation, clearPendingInvitation } = require('../../../../utils/teamInvitation.js');
 
 function getPracticeLabels(team) {
   const types = Array.isArray(team.practices) && team.practices.length
@@ -181,7 +181,7 @@ Page({
       this.data.inviteId === inviteId && wx.getStorageSync('userOpenId') === openid;
     this.setData({ isCheckingBinding: true });
     try {
-      const owner = await restoreDataBinding(openid, isCurrent);
+      const owner = await require('../../../../utils/practiceAuth.js').restoreDataBinding(openid, isCurrent);
       if (!isCurrent()) return false;
       if (!owner) {
         wx.showModal({ title: '尚未绑定学号', content: '你还没有绑定学号，请先在「我」中绑定本人学号，再接受邀请加入团队。', showCancel: false });

@@ -52,6 +52,7 @@ Page({
     bijingUnbinding: false,
     bijingIsAdmin: false,
     bijingShowBindInput: false, // 是否展示绑定输入框
+    bindingReminderReady: false,
     bijingInputValue: '', // 绑定输入框当前值
     bijingSyncing: false, // 同步中状态（防重复点击）
     bijingShowManualSync: false,
@@ -119,7 +120,26 @@ Page({
       }
     });
     // 页面显示只订阅 App 已缓存的提醒；提醒查询由打开小程序和业务变更触发。
-    this.getUserData();
+    const profile = this.getUserData();
+    if (app && app.studentBindingEntryAccount) {
+      const account = app.studentBindingEntryAccount;
+      delete app.studentBindingEntryAccount;
+      Promise.resolve(profile).then(binding => {
+        // 初始展示值也是未绑定，只有本次确认的结果才能触发自动展开。
+        if (!binding || binding.bijingBound !== false) return;
+        if (alertGeneration === this._meAlertGeneration && !this._bijingHidden &&
+            profileCache.isCurrentAccount(account) && !this.data.bijingBound) {
+          this.setData({ bijingShowBindInput: true });
+        }
+      });
+    } else {
+      Promise.resolve(profile).then(() => {
+        if (alertGeneration === this._meAlertGeneration && !this._bijingHidden &&
+            !this.data.bijingBound && !this.data.bijingShowBindInput) {
+          this.setData({ bindingReminderReady: true });
+        }
+      });
+    }
   },
 
   /**
@@ -233,7 +253,7 @@ Page({
       const age = Date.now() - cached.updatedAt;
       // 两份缓存不一致时须重新向服务端确认，不能用展示缓存覆盖账号资料。
       if (!force && cached.updatedAt > 0 && age >= 0 && age < BIJING_STATUS_CACHE_TTL_MS &&
-          bindingMatchesProfile(cached.binding, openid)) return;
+          bindingMatchesProfile(cached.binding, openid)) return cached.binding;
     }
     const context = this.bijingContext();
     const pending = this._bijingStatusRequest;
@@ -244,7 +264,7 @@ Page({
     this._bijingStatusRequest = request;
     request.promise = this.fetchBijingStatus(context, requestId);
     try {
-      await request.promise;
+      return await request.promise;
     } finally {
       if (this._bijingStatusRequest === request) this._bijingStatusRequest = null;
     }
@@ -258,8 +278,10 @@ Page({
       });
       const response = result && result.result;
       const profile = response && response.data;
+      const profileAccount = profile && (profile._openid || profile.openid);
       if (response && response.success === true &&
           (profile === null || (profile && typeof profile === 'object' && !Array.isArray(profile))) &&
+          (!profileAccount || profileAccount === context.account) &&
           this.isBijingContextCurrent(context) && requestId === this._bijingStatusRequestId) {
         const binding = bijingBindingStatus(profile);
         this.saveBijingStatusCache(binding, context.account);
@@ -270,6 +292,7 @@ Page({
           console.error('必经绑定已确认，本机资料缓存更新失败:', error);
         }
         this.applyBijingStatus(binding, { confirmed: true });
+        return binding;
       }
     } catch (e) {
       console.error('加载必经之路状态失败:', e);
@@ -1113,6 +1136,7 @@ Page({
   },
 
   onHide() {
+    if (this.data.bindingReminderReady) this.setData({ bindingReminderReady: false });
     this.stopMeAlertWatch();
     this.resetAdminEntry();
     this.invalidateBijingRequests();

@@ -37,3 +37,4 @@
     <text class="settings-footnote">修改后立即生效，设置按账号保存在当前设备。</text>
   </block>
 </view>
+<student-binding-reminder />

@@ -56,7 +56,7 @@ test('a binding change during the upstream read suppresses private results', asy
   assert.equal(result.data, undefined);
 });
 
-test('custom card totals page through the 02:00 practice day across a month boundary', async () => {
+test('recent custom records page through calendar months and share the 02:00 cutoff with daily totals', async () => {
   const practiceDate = '2026-10-31', calendarDate = '2026-11-01';
   const rows = (time, amount, count = 1) => Array.from({ length: count }, () => ({ occurredAt: time, amount }));
   const counting = [
@@ -64,22 +64,25 @@ test('custom card totals page through the 02:00 practice day across a month boun
     ...rows('2026-11-01 01:59:59', 3),
     ...rows('2026-10-31 17:00:00', 2, 100),
     ...rows('2026-10-31 02:00:00', 7),
-    ...rows('2026-10-31 01:59:59', 80, 100)
+    ...rows('2026-10-31 01:59:59', 80),
+    ...rows('2026-10-29 02:00:00', 9),
+    ...rows('2026-10-29 01:59:59', 99, 200)
   ];
   const journals = [...rows('2026-11-01 00:00:00', null), ...rows('2026-10-31 02:00:00', null)];
-  const server = cloud(({ url, params: { month, date, page, pageSize } }) => {
-    assert.equal(month, date.slice(0, 7));
+  const server = cloud(({ url, params: { month, page, pageSize } }) => {
     const source = url.endsWith('/1/entries') ? counting : journals;
-    const records = source.map((row, id) => ({ ...row, id: id + 1 })).filter(row => row.occurredAt.startsWith(date));
+    const records = source.map((row, id) => ({ ...row, id: id + 1 })).filter(row => row.occurredAt.startsWith(month));
     return ok({ records: records.slice((page - 1) * pageSize, page * pageSize), total: records.length, page, pageSize });
   });
   const { api } = client(server);
-  assert.equal(await api.todayValue(owner, 1, practiceDate, calendarDate), 210);
-  assert.deepEqual(server.calls.map(call => [call.params.date, call.params.page]), [
-    [calendarDate, 1], [practiceDate, 1], [practiceDate, 2]
+  const recent = await api.recentEntries(owner, 1, '2026-10-29', practiceDate, calendarDate);
+  assert.equal(recent.length, 104);
+  assert.equal(recent.filter(row => row.displayDate === practiceDate).reduce((sum, row) => sum + row.amount, 0), 210);
+  assert.equal(recent.at(-1).displayDate, '2026-10-29');
+  assert.deepEqual(server.calls.map(call => [call.params.month, call.params.page]), [
+    ['2026-11', 1], ['2026-10', 1], ['2026-10', 2]
   ]);
-  assert.equal(await api.todayValue(owner, 2, practiceDate, calendarDate), 2);
-  assert.equal(await api.todayValue(owner, 1, calendarDate, calendarDate), 99);
+  assert.equal((await api.recentEntries(owner, 2, '2026-10-29', practiceDate, calendarDate)).length, 2);
 });
 
 test('a disabled member is reported as a binding failure', async () => {
@@ -94,7 +97,11 @@ test('an ambiguous create persists its exact operation and owner until a confirm
   });
   const { api, storage, reopen } = client(server);
   const payload = { occurredAt: '2026-12-01 00:30:07', amount: 8, expectedUnit: '遍', body: '' };
+  const date = '2026-11-30';
+  api.cacheTodayValues(owner, date, [{ practiceId: 3, mode: 'count', unit: '遍', value: 3 }]);
   await assert.rejects(api.save(owner, { action: 'createEntry', practiceId: 3, payload }), /重试/);
+  assert.equal(api.getEntriesRevision(owner, 3), 0);
+  assert.equal(api.getCachedTodayValues(owner, date)[3].value, 3);
   const pending = api.pending(owner);
   assert.equal(pending.payload.clientEntryId, pending.requestId);
   assert.match(pending.requestId, /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);
@@ -108,6 +115,8 @@ test('an ambiguous create persists its exact operation and owner until a confirm
   assert.equal(a.id, 42);
   assert.deepEqual(a, b);
   assert.equal(next.pending(owner), null);
+  assert.equal(next.getEntriesRevision(owner, 3), 1);
+  assert.deepEqual(next.getCachedTodayValues(owner, date), {});
   assert.equal(server.calls.length, 2);
   assert.deepEqual(server.calls[0].data, server.calls[1].data);
   assert.equal(server.calls[0].headers['Idempotency-Key'], server.calls[1].headers['Idempotency-Key']);
@@ -213,27 +222,69 @@ test('legacy active-only storage still serves the picker and cannot masquerade a
   assert.equal(api.getCachedPractices(owner), null);
 });
 
+test('confirmed entry writes invalidate only the affected practice and binding, including across restarts', async () => {
+  const { api, storage, reopen } = client(cloud(({ method }) =>
+    ok(method === 'DELETE' ? true : { id: 9, practiceId: 3 })));
+  const date = '2026-12-01';
+  const first = { mode: 'count', unit: '遍', value: 3 };
+  const second = { mode: 'journal', unit: '条', value: 0 };
+  let revision = 0;
+  for (const action of ['createEntry', 'updateEntry', 'deleteEntry']) {
+    api.cacheTodayValues(owner, date, [{ ...first, practiceId: 3 }, { ...second, practiceId: 4 }]);
+    await api.save(owner, { action, practiceId: 3, ...(action === 'createEntry' ? {} : { entryId: 9 }),
+      ...(action === 'deleteEntry' ? {} : { payload: { amount: 1, expectedUnit: '遍' } }) });
+    assert.equal(api.getEntriesRevision(owner, 3), ++revision);
+    assert.equal(api.getEntriesRevision(owner, 4), 0);
+    assert.deepEqual(reopen().getCachedTodayValues(owner, date), { 4: second });
+  }
+  storage.get('userInfo').bijingBindingVersion = 'second';
+  assert.equal(api.getEntriesRevision(api.getOwner(), 3), 0);
+  storage.get('userInfo').bijingBindingVersion = 'first';
+  assert.equal(api.getEntriesRevision(owner, 3), revision);
+});
+
+test('a failed cache rewrite after confirmed deletion cannot restore a stale total or leave a pending delete', async () => {
+  const { api, reopen } = client(cloud(() => ok(true)));
+  const date = '2026-12-01';
+  api.cacheTodayValues(owner, date, [{ practiceId: 3, mode: 'journal', unit: '条', value: 1 }]);
+  const write = wx.setStorageSync;
+  wx.setStorageSync = (key, value) => {
+    if (key.startsWith('custom_practice_today_v1:')) throw new Error('storage full');
+    write(key, value);
+  };
+  await api.save(owner, { action: 'deleteEntry', practiceId: 3, entryId: 9 });
+  assert.equal(api.pending(owner), null);
+  assert.deepEqual(reopen().getCachedTodayValues(owner, date), {});
+});
+
 test('transient failures preserve cached definitions and explicit binding rejection clears them', async () => {
   const definition = { id: 3, name: '诵读', mode: 'count', unit: '遍' };
   let response = ok([{ ...definition, archivedAt: null, recordCount: 1 }]);
   const { api, reopen } = client(cloud(() => response));
   await api.list(owner, 'active');
   const management = [{ ...definition, archivedAt: null, hasRecords: true }];
+  const practiceDate = '2026-12-01';
+  api.cacheTodayValues(owner, practiceDate, [{ ...definition, practiceId: definition.id, value: 3 }]);
   response = { status: 502 };
   await assert.rejects(api.list(owner, 'active'), { code: 'API_UNAVAILABLE' });
   assert.deepEqual(api.getCachedActivePractices(owner), [definition]);
   assert.deepEqual(api.getCachedPractices(owner), management);
+  assert.equal(api.getCachedTodayValues(owner, practiceDate)[3].value, 3);
+  assert.equal(api.getEntriesRevision(owner, 3), 0);
   response = ok({});
   await assert.rejects(api.list(owner, 'active'), /完整/);
   assert.deepEqual(api.getCachedActivePractices(owner), [definition]);
   assert.deepEqual(api.getCachedPractices(owner), management);
   response = { status: 403, data: { success: false } };
   await assert.rejects(api.entries(owner, 3, {}), { code: 'BINDING_INVALID' });
+  assert.equal(api.getEntriesRevision(owner, 3), 1);
+  assert.equal(api.getEntriesRevision(owner, 4), 1);
   assert.equal(api.getCachedActivePractices(owner), null);
   assert.equal(api.getCachedPractices(owner), null);
   const next = reopen();
   assert.equal(next.getCachedActivePractices(owner), null);
   assert.equal(next.getCachedPractices(owner), null);
+  assert.deepEqual(next.getCachedTodayValues(owner, practiceDate), {});
 });
 
 test('confirmed definition retry invalidates the cache and an older list cannot restore an archived item', async () => {
@@ -323,4 +374,22 @@ test('a storage quota failure keeps a successful list usable in this session', a
   assert.deepEqual(await api.list(owner, 'active'), [definition]);
   assert.deepEqual(api.getCachedActivePractices(owner), [definition]);
   assert.equal(api.getCachedPractices(owner)[0].hasRecords, true);
+});
+
+test('a quota-limited recent cache keeps totals without restoring an earlier journal', () => {
+  const { api, reopen } = client(cloud(() => ok([])));
+  const date = '2026-12-14';
+  const practice = { practiceId: 9, mode: 'journal', unit: '条', value: 1 };
+  const save = body => api.cacheTodayValues(owner, date, [{ ...practice, recent: [
+    { id: 4, amount: null, occurredAt: date + ' 10:00:00', displayDate: date, body }
+  ] }]);
+  save('原文');
+  assert.equal(reopen().getCachedTodayValues(owner, date)[9].recent[0].body, '原文');
+  const write = wx.setStorageSync;
+  wx.setStorageSync = (key, value) => {
+    if (JSON.stringify(value).length > 1000) throw new Error('storage full');
+    write(key, value);
+  };
+  save('新'.repeat(5000));
+  assert.deepEqual(reopen().getCachedTodayValues(owner, date)[9], { mode: 'journal', unit: '条', value: 1 });
 });

@@ -23,7 +23,7 @@
     {
       "root": "subpackages/custom",
       "name": "custom",
-      "pages": ["pages/practices/practices", "pages/entries/entries"]
+      "pages": ["pages/practices/practices", "pages/entries/entries", "pages/statistics/statistics"]
     },
     {
       "root": "subpackages/team",
@@ -89,7 +89,8 @@
     ]
   },
   "usingComponents": {
-    "nickname-avatar": "/components/nickname-avatar/nickname-avatar"
+    "nickname-avatar": "/components/nickname-avatar/nickname-avatar",
+    "student-binding-reminder": "/components/student-binding-reminder/student-binding-reminder"
   },
   "sitemapLocation": "sitemap.json",
   "style": "v2",

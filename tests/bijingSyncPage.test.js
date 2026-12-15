@@ -33,7 +33,7 @@ function createPage({ now = '2026-09-17T04:05:00+08:00', loggedIn = true, bound 
   let currentTime = Date.parse(now);
   let isLoggedIn = loggedIn;
   let definition;
-  const calls = { check: [], bind: [], unbind: [], modal: [], alerts: [], sync: [], preview: [], ranges: [], retry: [], summaries: [], cloud: [], toast: [], loading: [], changes: [], hideLoading: 0 };
+  const calls = { check: [], bind: [], unbind: [], modal: [], alerts: [], sync: [], preview: [], ranges: [], retry: [], summaries: [], cloud: [], toast: [], loading: [], changes: [], errors: [], hideLoading: 0 };
   class Clock extends Date {
     constructor(...args) { super(...(args.length ? args : [currentTime])); }
     static now() { return currentTime; }
@@ -107,15 +107,16 @@ function createPage({ now = '2026-09-17T04:05:00+08:00', loggedIn = true, bound 
       return cloud ? cloud(...args) : { result: { success: true, data: { isAdmin: true } } };
     } }
   };
+  const app = { clearSyncAlert() { calls.alerts.push('clear'); }, refreshSyncAlert() { calls.alerts.push('refresh'); } };
   vm.runInNewContext(pageSource, {
     require(name) {
       assert.ok(Object.hasOwn(mocks, name), `Unexpected dependency: ${name}`);
       return mocks[name];
     },
     Page: value => { definition = value; },
-    getApp: () => ({ clearSyncAlert() { calls.alerts.push('clear'); }, refreshSyncAlert() { calls.alerts.push('refresh'); } }),
+    getApp: () => app,
     Date: Clock,
-    console,
+    console: { ...console, error: (...args) => calls.errors.push(args) },
     wx: wxMock
   });
   const page = {
@@ -124,7 +125,7 @@ function createPage({ now = '2026-09-17T04:05:00+08:00', loggedIn = true, bound 
     setData(values) { calls.changes.push({ ...values }); Object.assign(this.data, values); }
   };
   return {
-    page, calls, storage,
+    page, calls, storage, app,
     setNow(value) { currentTime = Date.parse(value); },
     setLoggedIn(value) { isLoggedIn = value; storage.userOpenId = value ? 'oz-test-account' : ''; },
     setPending(value) { pending = value; }
@@ -1276,6 +1277,75 @@ test('onLoad and onShow share one in-flight binding request', async () => {
   page.onUnload();
 });
 
+test('login from the binding reminder continues into the existing Me form once the account binding is confirmed', async () => {
+  for (const alreadyBound of [false, true]) {
+    const pending = deferred();
+    const { page, app, storage } = createPage({ bound: false, cloud: () => pending.promise });
+    const switched = [];
+    const wx = { getStorageSync: key => storage[key], showToast() {}, switchTab: options => switched.push(options.url) };
+    const entry = { exports: {} };
+    vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/utils/studentBindingEntry.js'), 'utf8'), {
+      module: entry, wx, getApp: () => app
+    });
+    let profile;
+    vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/pages/profile/profile.js'), 'utf8'), {
+      Page: value => { profile = value; }, wx, require: () => entry.exports, setTimeout: callback => callback()
+    });
+    profile.setData = patch => Object.assign(profile.data, patch);
+    profile.initByUserType = () => {};
+    profile.onLoad({ from: 'studentBinding' });
+    profile.showSuccessAndNavigate();
+    assert.deepEqual(switched, ['/pages/me/me']);
+    assert.equal(app.studentBindingEntryAccount, storage.userOpenId);
+    page.getUserData = () => page.loadBijingStatus();
+    page.onShow();
+    assert.equal(page.data.bijingShowBindInput, false);
+    pending.resolve(alreadyBound ? profileResponse() : { result: { success: true, data: null } });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(page.data.bijingShowBindInput, !alreadyBound);
+    assert.equal(app.studentBindingEntryAccount, undefined);
+    page.onUnload();
+  }
+});
+
+test('the binding reminder does not treat an unknown account status as unbound', async () => {
+  for (const response of [
+    { result: { success: false, data: null } },
+    { result: { success: true } },
+    profileResponse([]),
+    profileResponse({ _openid: 'oz-other', bijingBound: false })
+  ]) {
+    const { page, app, storage, calls } = createPage({ bound: false, cloud: async () => response });
+    page.getUserData = () => page.loadBijingStatus();
+    app.studentBindingEntryAccount = storage.userOpenId;
+    page.onLoad();
+    page.onShow();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.cloud.length, 1);
+    assert.equal(page.data.bijingShowBindInput, false);
+    assert.equal(storage['bijingStatus_oz-test-account'], undefined);
+    page.toggleBindInput();
+    assert.equal(page.data.bijingShowBindInput, true, 'manual binding remains available');
+    page.onUnload();
+  }
+});
+
+test('the binding reminder accepts shared profile reads and fresh unbound snapshots', async () => {
+  const { page, app, storage, calls } = createPage({ bound: false, cloud: async () => profileResponse({ bijingBound: false }) });
+  page.getUserData = () => page.loadBijingStatus();
+  page.onLoad();
+  for (const source of ['shared request', 'fresh cache']) {
+    app.studentBindingEntryAccount = storage.userOpenId;
+    page.onShow();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(page.data.bijingShowBindInput, true, source);
+    assert.equal(calls.cloud.length, 1, source);
+    page.cancelBindBijing();
+    page.onHide();
+  }
+  page.onUnload();
+});
+
 test('the five-minute cache boundary revalidates while retaining the cached binding until the response', async () => {
   const first = createPage({ cloud: async () => profileResponse() });
   await first.page.loadBijingStatus();
@@ -1336,7 +1406,8 @@ test('failed and malformed refreshes preserve the cached card without extending 
     setNow('2026-09-17T04:11:00+08:00');
     failing = true;
     calls.changes.length = 0;
-    await page.loadBijingStatus();
+    assert.equal(await page.loadBijingStatus(), undefined, failure);
+    if (failure === 'network') assert.equal(calls.errors.at(-1)[1].message, 'offline');
     assert.equal(page.data.bijingStudentNumber, 'BJ2407000', failure);
     assert.equal(storage['bijingStatus_oz-test-account'].updatedAt, savedAt, failure);
     assert.equal(calls.changes.length, 0, failure);

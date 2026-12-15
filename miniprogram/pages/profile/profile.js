@@ -14,10 +14,19 @@ Page({
     isAvatarSelected: false,
     isProfileValid: false,
     isLoading: false,
+    openBindingAfterLogin: false,
     
     
     // 页面参数
     userType: 'new' // new: 新用户, wechat: 微信用户, local: 本地用户
+  },
+
+  continueBindingAfterLogin() {
+    this.setData({ openBindingAfterLogin: true });
+  },
+
+  onUnload() {
+    this._leftLoginPage = true;
   },
 
   /**
@@ -25,6 +34,7 @@ Page({
    */
   onLoad(options) {
     console.log('用户信息收集页面加载，参数:', options);
+    if (options.from === 'studentBinding') this.continueBindingAfterLogin();
     
     // 解析调用页面上下文（URL参数会自动解码）
     const callingPage = {
@@ -452,6 +462,7 @@ Page({
    * 显示成功提示并导航
    */
   showSuccessAndNavigate() {
+    const account = this.data.openBindingAfterLogin ? wx.getStorageSync('userOpenId') : null;
     wx.showToast({
       title: `欢迎${this.data.nickname}`,
       icon: 'success',
@@ -460,6 +471,10 @@ Page({
     
     // 延迟后导航
     setTimeout(() => {
+      if (this.data.openBindingAfterLogin) {
+        if (this._leftLoginPage || account !== wx.getStorageSync('userOpenId')) return;
+        return require('../../utils/studentBindingEntry.js').openBindingForm();
+      }
       // 如果有明确的调用页面信息，优先使用
       if (this.data.callingPage && this.data.callingPage.route) {
         console.log('登录成功，返回调用页面:', this.data.callingPage);

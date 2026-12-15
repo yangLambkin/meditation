@@ -4,13 +4,14 @@
   <view class="modal-mask" bindtap="closeDayStats" catchtouchmove="noop"></view>
   <view class="dialog day-stats-dialog" catchtap="noop" aria-role="dialog" aria-label="{{dayStatsDate + '当日功课统计'}}">
     <view class="dialog-header"><view class="dialog-heading"><text class="dialog-title">当日统计</text><text class="caption day-stats-date">{{dayStatsDate}}</text></view><button size="mini" class="close-button" hover-class="close-button-hover" bindtap="closeDayStats" aria-label="关闭当日统计"><view class="close-icon" aria-hidden="true"></view></button></view>
+    <view wx:if="{{dayCustomError && !dayStatsError && !dayStatsLoading}}" class="home-stats-error day-custom-error"><text>{{dayCustomError}}</text><button class="inline-button" bindtap="retryDayStats">重试</button></view>
     <scroll-view class="day-stats-scroll" style="height: {{dayStatsLoading || dayStatsError ? 360 : dayStatsCards.length ? dayStatsCards.length * 88 + 182 : 240}}rpx;" scroll-y="{{true}}">
       <view wx:if="{{dayStatsLoading}}" class="day-stats-state">正在读取当天统计…</view>
       <view wx:elif="{{dayStatsError}}" class="day-stats-state">
         <text class="state-title">{{dayStatsFailure.title}}</text><text class="state-message">{{dayStatsFailure.message}}</text>
         <button size="mini" class="outline-button state-button" bindtap="retryDayStats">{{dayStatsFailure.actionText}}</button>
       </view>
-      <view wx:elif="{{!dayStatsCards.length}}" class="day-stats-state">
+      <view wx:elif="{{!dayStatsCards.length && !dayCustomError}}" class="day-stats-state">
         <text class="state-title">暂无显示的功课</text><text class="state-message">可在「我」的记录设置中开启。</text>
       </view>
       <view wx:else class="day-stats-body">

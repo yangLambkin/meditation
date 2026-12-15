@@ -46,22 +46,24 @@ Page(customPage({
       page: result.page, pages, total: result.total, days: calendar(month, result.daily, today), today };
   },
   afterRead(owner) {
+    if (this.data.managing && !this.data.records.length) this.setData({ managing: false });
     const requested = this._recordForOwner;
     this._recordForOwner = null;
     if (requested && api.sameOwner(requested, owner)) this.openRecordForm(this.data.practice, null, this.data.date);
   },
   changeMonth(event) {
     if (!this.currentOwner() || this.data.busy) return;
-    const month = event.detail.value;
+    const value = event.detail.value;
+    const month = isDateLabel(value) ? value.slice(0, 7) : value;
     if (month === this.data.month || !/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(month) || month > getCalendarDate().slice(0, 7)) return;
-    this.setData({ month, date: '', days: [], monthSummary: null, records: [], total: 0, page: 1, pages: 1 });
+    this.setData({ month, date: '', managing: false, days: [], monthSummary: null, records: [], total: 0, page: 1, pages: 1 });
     return this.reload();
   },
   selectDay(event) {
     if (!this.currentOwner() || this.data.busy) return;
     const date = event.currentTarget.dataset.date || '';
     if (date && (!isDateLabel(date) || !date.startsWith(this.data.month + '-') || date > getCalendarDate())) return;
-    this.setData({ date: date === this.data.date ? '' : date, page: 1, pages: 1, records: [], total: 0 });
+    this.setData({ date: date === this.data.date ? '' : date, managing: false, page: 1, pages: 1, records: [], total: 0 });
     return this.reload();
   },
   changePage(event) {

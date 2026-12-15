@@ -41,7 +41,7 @@ function entryOperation({ practice, entry }, data, originalTime) {
 }
 
 Component({
-  properties: { context: { type: Object, value: null } },
+  properties: { context: { type: Object, value: null }, optimistic: { type: Boolean, value: false } },
   data: { showForm: false, formBusy: false, formBlocked: false, formPending: false, formError: '',
     formMinDate: '', formMaxReflection: 5000 },
 
@@ -126,6 +126,7 @@ Component({
       const context = this._context;
       if (!this.isCurrent(context) || this.data.formBusy || this.data.formBlocked) return;
       const owner = context.owner;
+      let previewing = false;
       this.setData({ formBusy: true, formError: '' });
       try {
         const pending = api.pending(owner);
@@ -138,11 +139,18 @@ Component({
           return;
         }
         const operation = pending || entryOperation(context, this.data, this._originalTime);
-        if (pending) await api.retry(owner);
-        else await api.save(owner, operation);
+        const previewCreate = this.properties.optimistic && operation.action === 'createEntry';
+        // A retry may already be in the feed. Only preview a new, locally
+        // persisted submission, keeping the mounted form for error recovery.
+        const onQueued = previewCreate ? queued => {
+          previewing = true;
+          this.setData({ showForm: false });
+          this.triggerEvent('saving', queued);
+        } : undefined;
+        const saved = pending ? await api.retry(owner) : await api.save(owner, operation, onQueued);
         if (this.isCurrent(context)) {
           this._context = null;
-          this.triggerEvent('saved', operation);
+          this.triggerEvent('saved', this.properties.optimistic ? { ...operation, entry: { ...operation.payload, ...saved } } : operation);
         }
       } catch (error) {
         if (!this.isCurrent(context)) return;
@@ -150,7 +158,8 @@ Component({
           this.invalidate(error.message || '请重新确认学号绑定');
           return;
         }
-        this.setData({ formError: error.message || '操作未完成，请重试' });
+        if (previewing) this.triggerEvent('savefailed');
+        this.setData({ showForm: true, formError: error.message || '操作未完成，请重试' });
         this.restorePending();
       } finally {
         if (this._context === context) this.setData({ formBusy: false });

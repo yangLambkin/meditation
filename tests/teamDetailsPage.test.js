@@ -196,6 +196,101 @@ function createPage({ initialTab = null, cloud, generateInvite, deleteTeam, remo
 const event = (key, value) => ({ currentTarget: { dataset: { [key]: value } } });
 async function flushPromises() { for (let i = 0; i < 12; i++) await Promise.resolve(); }
 
+function todayReport() {
+  return { scope: 'today', teamId: team._id, creator: team.creator, deputyLeaders: [],
+    settings: report.settings, businessDate: report.businessDate, nextResetAt,
+    summary: { ...report.summary, practicedCount: 2 }, overview: { memberCount: 3, activeMemberCount: 2, activityRate: 67 },
+    members: report.members.map(({ openid, nickname, todayMinutes, todayStatus }) =>
+      ({ openid, nickname, todayMinutes, todayStatus, todayPracticeCount: Number(todayMinutes > 0) })) };
+}
+
+test('legacy today cards become interactive before the full report, with one shared background load', async () => {
+  let finish;
+  const { page, calls } = createPage({ cloud(type, request) {
+    if (type === 'getTeamInfo') return success(team);
+    if (request.scope === 'today') return success(todayReport());
+    return new Promise(resolve => { finish = resolve; });
+  } });
+  await page.onShow();
+  assert.equal(page.data.isLoading, false);
+  assert.equal(page.data.report.scope, 'today');
+  assert.equal(page.data.overview.totalPracticeCount, undefined);
+  assert.equal(page.data.overview.activityRate, 67);
+  assert.equal(page.data.historySummary, null);
+  assert.equal(page.data.todayMembers[1].remainingMinutesLabel, '8');
+  page.changeTodayFilter(event('filter', 'qualified'));
+  assert.deepEqual(Array.from(page.data.todayMembers, item => item.openid), ['owner']);
+  page.switchRecordTab(event('tab', 'history'));
+  await page.loadTeamReport();
+  assert.deepEqual(calls.cloud.map(call => ({ ...call.data })), [
+    { teamId: team._id }, { teamId: team._id, scope: 'today' }, { teamId: team._id }
+  ]);
+  finish(success({ ...report, overview: { ...todayReport().overview, totalPracticeCount: 52 } }));
+  await flushPromises();
+  assert.equal(page.data.historyError, '');
+  assert.equal(page.data.overview.totalPracticeCount, 52);
+  assert.equal(page.data.todayFilter, 'qualified');
+  assert.equal(page.data.historySummary.unmetCount, 13);
+  assert.deepEqual(Array.from(page.data.historyMembers, item => item.openid), ['owner', 'third', 'member']);
+});
+
+test('background report failure keeps today usable and allows history retry without reloading the team', async () => {
+  let failed = true;
+  const { page, calls } = createPage({ cloud(type, request) {
+    if (type === 'getTeamInfo') return success(team);
+    if (request.scope === 'today') return success(todayReport());
+    return failed ? { result: { success: false, error: '历史请求超时' } } : success(report);
+  } });
+  await page.onShow();
+  await flushPromises();
+  assert.equal(page.data.reportError, '');
+  assert.equal(page.data.historyError, '历史请求超时');
+  assert.equal(page.data.todayMembers.length, 2);
+  page.switchRecordTab(event('tab', 'history'));
+  failed = false;
+  await page.loadFullReport();
+  assert.equal(page.data.historyError, '');
+  assert.equal(page.data.historyMembers.length, 3);
+  assert.equal(calls.cloud.length, 4);
+  assert.deepEqual({ ...calls.cloud.at(-1).data }, { teamId: team._id });
+});
+
+test('late legacy history cannot overwrite a reminder refresh, the next day or another viewer', async () => {
+  for (const change of ['reminder', 'rollover', 'account', 'hide']) {
+    let finish;
+    const latest = structuredClone(report);
+    latest.members[1].todayMinutes = 17;
+    const { page, storage, timers, setNow } = createPage({ cloud(type, request) {
+      if (type === 'getTeamInfo') return success(team);
+      if (finish) return success(latest);
+      if (request.scope === 'today') return success(todayReport());
+      return new Promise(resolve => { finish = resolve; });
+    } });
+    await page.onShow();
+    if (change === 'reminder') await page.showReminderList();
+    if (change === 'account') {
+      storage.set('userOpenId', 'member');
+      await page.onShow();
+    }
+    if (change === 'hide') {
+      page.onHide();
+      await page.onShow();
+    }
+    if (change === 'rollover') {
+      setNow(nextResetAt + 200);
+      latest.businessDate = '2026-09-20';
+      latest.nextResetAt += 86400000;
+      timers.get(page._resetTimer).fn();
+    }
+    await flushPromises();
+    finish(success(report));
+    await flushPromises();
+    assert.equal(page.data.report.businessDate, latest.businessDate, change);
+    assert.equal(page.data.todayMembers[1].todayMinutes, 17, change);
+    assert.equal(page.data.historyError, '', change);
+  }
+});
+
 test('opening a team defaults to records and loads today practice after member profiles', async () => {
   const { page, calls, manager } = createPage();
   assert.equal(page.data.currentTab, 'records');
@@ -408,7 +503,7 @@ test('history rate sorting switches directions locally without changing report t
   sort('asc');
   assert.equal(page.data.practiceReports[0].historySortOrder, 'asc');
   assert.deepEqual(Array.from(page.data.historyMembers, item => item.openid), ['member', 'third', 'owner']);
-  assert.deepEqual(Array.from(page.data.practiceReports[0].historyMembers, item => item.openid), ['member', 'third', 'owner']);
+  assert.equal(Object.hasOwn(page.data.practiceReports[0], 'historyMembers'), false);
   sort('desc');
   assert.equal(page.data.practiceReports[0].historySortOrder, 'desc');
   assert.deepEqual(Array.from(page.data.historyMembers, item => item.openid), ['owner', 'third', 'member']);
@@ -530,7 +625,8 @@ test('historical summary without a goal uses missed and practiced days while clo
     ? { ...team, dailyGoalMinutes: null, practiceStartDate: null } : optionalReport) });
   await page.onShow();
   assert.equal(page.data.hasGoal, false);
-  assert.ok(page.data.report.members.every(item => item.unmetDays === 0));
+  page.switchRecordTab(event('tab', 'history'));
+  assert.ok(page.data.historyMembers.every(item => item.unmetDays === 0));
   assert.deepEqual({ ...page.data.historySummary }, {
     memberCount: 3,
     unmetMemberCount: 0, unmetCount: 0,
@@ -632,9 +728,8 @@ test('history overview requests and summarizes the complete period across months
   assert.equal(page.data.historySummary.belowGoalCount, 3);
   assert.equal(page.data.historySummary.rateLabel, '58.5%');
   await page.onPullDownRefresh();
-  for (const request of calls.cloud.filter(call => call.type === 'getTeamPracticeReport')) {
-    assert.deepEqual({ ...request.data }, { teamId: 'team-a' });
-  }
+  assert.deepEqual(calls.cloud.filter(call => call.type === 'getTeamPracticeReport').map(call => ({ ...call.data })),
+    [{ teamId: 'team-a', scope: 'today' }, { teamId: 'team-a' }]);
   const template = fs.readFileSync(pagePath.replace('.js', '.wxml'), 'utf8');
   assert.doesNotMatch(template, /fields=["']month["']|history-month-toolbar|本月未达标|本月未练习|本月全勤|本月统计|本月暂无/);
 });
@@ -844,6 +939,7 @@ test('optional rules preserve member activity and show practiced members without
   page.openSettings();
   assert.equal(page.data.draftStartDate, '');
   assert.equal(page.data.draftGoalMinutes, '');
+  page.switchRecordTab(event('tab', 'history'));
   assert.deepEqual(Array.from(page.data.historyMembers, item => item.openid), ['owner', 'third', 'member']);
 });
 
@@ -937,7 +1033,7 @@ test('a rejected edit during initial or refreshed report loading restores record
       assert.equal(page.data.isSaving, false);
       assert.equal(page.data.isLoading, false);
       assert.equal(page.data.reportError, '');
-      assert.equal(page.data.report.members[0].todayMinutes, 25);
+      assert.equal(page._reportMembers[0].todayMinutes, 25);
       assert.equal(page.data.settingsOpen, true);
       assert.equal(page.data.draftName, '保留编辑草稿');
       assert.equal(reportReads, interruptedRead + 1);
@@ -947,7 +1043,7 @@ test('a rejected edit during initial or refreshed report loading restores record
       staleReport.members[0].todayMinutes = 99;
       finishInterruptedReport(success(staleReport));
       await interrupted;
-      assert.equal(page.data.report.members[0].todayMinutes, 25);
+      assert.equal(page._reportMembers[0].todayMinutes, 25);
       assert.equal(page.data.reportError, '');
     }
   }
@@ -980,7 +1076,7 @@ test('hiding invalidates pending reports and returning retries only statistics w
   finishReports[1](success(report));
   await resumed;
   assert.equal(page.data.isLoading, false);
-  assert.equal(page.data.report.members[0].todayMinutes, 25);
+  assert.equal(page._reportMembers[0].todayMinutes, 25);
   assert.equal(page.data.settingsOpen, true);
   assert.equal(page.data.draftName, '相册返回后保留名称');
   assert.equal(page.data.draftDescription, '相册返回后保留介绍');
@@ -1447,7 +1543,7 @@ test('slow invitation requests are single-flight and failures wait for an explic
   const { page, calls } = createPage({ generateInvite: () => new Promise(resolve => { finishInvite = resolve; }) });
   await page.onShow();
   assert.equal(page.data.isLoading, false);
-  assert.equal(page.data.report.members[0].todayMinutes, 25);
+  assert.equal(page._reportMembers[0].todayMinutes, 25);
   const preparing = page.prepareInvite();
   await page.prepareInvite();
   assert.equal(page.data.isPreparingInvite, true);
@@ -1680,6 +1776,35 @@ test('reusing a data invitation verifies current permissions once and disables s
   assert.equal(page.data.teamInfo.name, '新的团队名称');
   assert.equal(new URLSearchParams(page.onShareAppMessage().path.split('?')[1]).get('teamName'), '新的团队名称');
   assert.equal(calls.cloud.filter(call => call.type === 'generateInvite').length, 1);
+});
+
+test('a legacy report started before invite revalidation cannot undo a newer role or restore its cached permissions', async () => {
+  for (const keepDeputy of [true, false]) {
+    let changed = false, finish;
+    const current = { ...team, creator: 'third', deputyLeaders: keepDeputy ? ['owner'] : [] };
+    const { page, manager } = createPage({ cloud(type, request) {
+      if (type === 'getTeamInfo') return success(changed ? current : team);
+      if (request.scope === 'today') return success(todayReport());
+      if (changed) return success(roleReport(current));
+      return new Promise(resolve => { finish = resolve; });
+    } });
+    await page.onShow();
+    await page.prepareInvite();
+    page.closeInviteDialog();
+    changed = true;
+    await page.prepareInvite();
+    finish(success(roleReport(team)));
+    await flushPromises();
+    assert.equal(page.data.isCreator, false);
+    assert.equal(page.data.isDeputy, keepDeputy);
+    assert.equal(page.canAssistTeam(), keepDeputy);
+    assert.equal(manager.teams[0].creator, 'third');
+    if (keepDeputy) assert.equal(page.data.report.history.totalDays, 18);
+    else {
+      assert.equal(page.data.report, null);
+      assert.match(page.data.reportError, /刷新/);
+    }
+  }
 });
 
 test('cached data invitations cannot survive revoked deputy membership or a dissolved team on return', async () => {
@@ -2007,7 +2132,7 @@ test('creator reminder refreshes the full report and renders all unqualified mem
   page.changeTodayFilter(event('filter', 'qualified'));
   await page.showReminderList();
   assert.equal(reports, 2);
-  assert.equal(page.data.report.members[1].todayMinutes, 18);
+  assert.equal(page._reportMembers[1].todayMinutes, 18);
   assert.equal(page.data.todayFilter, 'qualified');
   assert.equal(page.data.reminderDialogOpen, true);
   assert.equal(page.data.reminderImagePath, '/tmp/reminder.png');
@@ -3187,7 +3312,9 @@ test('history sort choices are independent per homework and survive returning an
   const expectedOrders = [['sitting', 'asc'], ['kindness', 'desc'], ['walking', 'asc']];
   assert.deepEqual(orders(), expectedOrders);
   assert.deepEqual(Array.from(page.data.historyMembers, item => item.openid), ['member', 'third', 'owner']);
-  assert.deepEqual(Array.from(page.data.practiceReports[1].historyMembers, item => item.openid), ['owner', 'third', 'member']);
+  page.switchHistoryPractice(event('practiceType', 'kindness'));
+  assert.deepEqual(Array.from(page.data.historyMembers, item => item.openid), ['owner', 'third', 'member']);
+  page.switchHistoryPractice(event('practiceType', 'walking'));
   page.onHide();
   await page.onShow();
   assert.deepEqual(orders(), expectedOrders);
@@ -3195,9 +3322,9 @@ test('history sort choices are independent per homework and survive returning an
   await page.onPullDownRefresh();
   assert.deepEqual(orders(), expectedOrders);
   assert.equal(page.data.historyPracticeType, 'walking');
+  assert.deepEqual(Array.from(page.data.historyMembers, item => item.openid), ['member', 'third', 'owner']);
+  page.switchHistoryPractice(event('practiceType', 'sitting'));
   assert.deepEqual(Array.from(page.data.historyMembers, item => item.openid), ['owner', 'member', 'third']);
-  assert.deepEqual(Array.from(page.data.practiceReports[0].historyMembers, item => item.openid), ['owner', 'member', 'third']);
-  assert.deepEqual(Array.from(page.data.practiceReports[2].historyMembers, item => item.openid), ['member', 'third', 'owner']);
 });
 
 test('history homework selection rejects unavailable tabs and falls back when a refreshed team removes one', async () => {
@@ -3343,32 +3470,71 @@ test('large team progress updates stay below the bridge payload limit and replac
       : currentReport(request.practiceType));
   } });
   assert.equal(page.data.reportError, '');
-  assert.equal(page.data.teamMembers.length, 500);
+  const firstRenderBytes = page.dataUpdates.reduce((bytes, patch) => bytes + Buffer.byteLength(JSON.stringify(patch)), 0);
+  assert.ok(firstRenderBytes < 128 * 1024, `initial render was ${firstRenderBytes} bytes`);
+  assert.equal(page.data.teamInfo.memberCount, 500);
+  assert.equal(page.data.teamMembers.length, 20);
+  assert.equal(page.data.todayMembers.length, 20);
+  assert.equal(page.data.historyMembers.length, 0);
+  assert.equal(page.data.attentionCount, 333);
   assert.equal(page.data.practiceReports.length, types.length);
-  assert.equal(page.data.practiceReports.every(item => item.report.members.length === 500 && item.historyMembers.length === 500), true);
+  assert.ok(page.data.practiceReports.every(item => !item.report.members && !item.members && !item.historyMembers));
+  assert.ok(calls.cloud.slice(1).every(call => call.data.reportContext === calls.cloud[1].data.reportContext));
+  assert.equal(calls.cloud[1].data.reportContext.members.length, 500);
+  const loadAll = (key, count) => {
+    for (let i = 0; i < Math.ceil(count / 20); i++) page.onReachBottom();
+    assert.equal(page.data[key].length, count, key);
+    assert.equal(new Set(page.data[key].map(item => item.openid)).size, count);
+  };
   page.changeTodayFilter(event('filter', 'all'));
-  assert.equal(page.data.todayMembers.length, 500);
+  assert.equal(page.data.todayMembers.length, 20);
+  page.onReachBottom();
+  assert.equal(page.data.todayMembers.length, 40);
+  assert.ok(Object.keys(page.dataUpdates.at(-1)).every(key => /^todayMembers\[\d+\]$/.test(key)));
+  loadAll('todayMembers', 500);
   assert.equal(page.data.todayMembers.every(item => item.practices.length === types.length), true);
+  page.changeTodayFilter(event('filter', 'qualified'));
+  assert.equal(page.data.todayMembers.length, 20);
+  loadAll('todayMembers', 167);
+  assert.equal(page.data.todayMembers.every(item => item.todayStatus === 'qualified'), true);
+  page.switchRecordTab(event('tab', 'history'));
+  assert.equal(page.data.historyMembers.length, 20);
+  loadAll('historyMembers', 500);
+  page.switchHistoryPractice(event('practiceType', 'walking'));
+  assert.equal(page.data.historyMembers.length, 20);
+  const last = profiles.at(-1).openid;
+  page.openHistoryDetails({ currentTarget: { dataset: { memberOpenid: last, practiceType: 'walking', filter: 'unmet' } } });
+  assert.ok(calls.navigation.at(-1).url.includes('memberOpenid=' + last));
+  await page.switchTab(event('tab', 'members'));
+  loadAll('teamMembers', 500);
+  await page.switchTab(event('tab', 'records'));
+  page.switchRecordTab(event('tab', 'today'));
+  assert.equal(calls.cloud.length, types.length + 1);
   for (let refresh = 0; refresh < 2; refresh++) {
     await page.showReminderList();
     assert.equal(page.data.reminderDialogOpen, true);
+    assert.equal(calls.reminderImages.at(-1).members.length, 333);
+    assert.ok(calls.cloud.slice(-types.length).every(call => !call.data.reportContext));
     assert.equal(calls.reminderImages.at(-1).members.every(item => item.practices.length === types.length &&
       item.practices.every(practice => !Object.hasOwn(practice, 'practices'))), true);
     page.closeReminderDialog();
   }
-  page.changeTodayFilter(event('filter', 'qualified'));
-  assert.equal(page.data.todayMembers.length, 167);
-  assert.equal(page.data.todayMembers.every(item => item.todayStatus === 'qualified'), true);
   page.changeTodayFilter(event('filter', 'all'));
+  loadAll('todayMembers', 500);
   memberCount = 100;
   await page.showReminderList();
   assert.equal(page.data.reportError, '');
   assert.equal(page.data.teamMembers.length, 100);
   assert.equal(page.data.todayMembers.length, 100);
-  assert.equal(page.data.historyMembers.length, 100);
-  assert.equal(page.data.report.members.length, 100);
-  assert.equal(page.data.practiceReports.every(item => item.report.members.length === 100 &&
-    item.members.length === 100 && item.historyMembers.length === 100), true);
+  assert.equal(page.data.historyMembers.length, 0);
+  assert.equal(page.data.teamInfo.memberCount, 100);
+  page.switchRecordTab(event('tab', 'history'));
+  loadAll('historyMembers', 100);
+  for (const type of types) {
+    page.switchHistoryPractice(event('practiceType', type));
+    loadAll('historyMembers', 100);
+    assert.ok(page.data.historyMembers.every(item => profiles.slice(0, 100).some(profile => profile.openid === item.openid)));
+  }
   assert.equal(page.data.todayMembers.every(item => item.practices.length === types.length), true);
   const maxPayloadBytes = page.dataUpdates.reduce((max, update) => Math.max(max, Buffer.byteLength(JSON.stringify(update), 'utf8')), 0);
   assert.ok(maxPayloadBytes < 1024 * 1024, `largest setData payload was ${maxPayloadBytes} bytes`);

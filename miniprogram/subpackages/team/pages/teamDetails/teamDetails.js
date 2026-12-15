@@ -7,6 +7,7 @@ const contentSec = require('../../../../utils/contentSec.js');
 const { selectReminderMembers } = require('../../utils/reminderText.js');
 const { createReminderImage } = require('../../utils/reminderImage.js');
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MEMBER_PAGE_SIZE = 20;
 const practiceConfig = type => PRACTICES.find(item => item.type === type) || PRACTICES[0];
 const statusLabels = { not_practiced: '尚未练习', below_goal: '时长不足', qualified: '已达标', practiced: '已练习' };
 
@@ -34,7 +35,7 @@ Page({
     draftSelectionOptions: [], draftPracticeCards: [], draftLockedPracticeTypes: [],
     draftPractices: [], draftPracticeType: '', draftPracticeIndex: 0, availablePractices: [], draftUnit: '', draftGoalMax: 1440, draftGoalPresets: [20, 30, 60],
     isLoading: false, isMember: false, isCreator: false, isDeputy: false, deputyCount: 0,
-    loadError: '', reportError: '',
+    loadError: '', reportError: '', historyError: '',
     currentTab: 'records', recordTab: 'today', todayFilter: 'attention',
     teamMembers: [], todayMembers: [], historyMembers: [], attentionCount: 0,
     overview: null, historySummary: null, hasGoal: false, practiceReports: [], historyPracticeType: '',
@@ -118,19 +119,30 @@ Page({
     }, Math.max(1000, Math.min(DAY_MS + 1000, nextResetAt - Date.now() + 100)));
   },
 
-  clearPracticeReport() {
+  resetReportLists() {
     this._reportMembers = [];
-    this.setData({ report: null, practiceReports: [], todaySummary: null, overview: null, historySummary: null, todayMembers: [], historyMembers: [], reportError: '', dateMax: currentPracticeDate() });
+    this._practiceMembers = [];
+    this._todayMembers = [];
+    this._historyMembers = [];
+    return { report: null, practiceReports: [], todaySummary: null, overview: null, historySummary: null,
+      todayMembers: [], historyMembers: [], reportError: '', historyError: '', dateMax: currentPracticeDate() };
   },
 
-  async loadTeamReport() {
+  clearPracticeReport() {
+    this.setData(this.resetReportLists());
+  },
+
+  async loadTeamReport(reportContext) {
     const { teamId, teamInfo } = this.data;
     const openid = wx.getStorageSync('userOpenId');
     const viewerKey = getViewerKey(this.data.teamId);
     if (!this._teamInfoReady || !teamInfo || teamInfo._id !== teamId || !this.data.isMember ||
         !this._isVisible || this._unloaded || this._viewerOpenid !== openid || this._viewerKey !== viewerKey || this._viewerTeamId !== teamId ||
         this.data.isSaving || this.data.isDeleting || this.data.removingMemberId || this.data.roleChangingMemberId) return;
-    if (this.data.report && this.data.report.nextResetAt > Date.now()) return;
+    if (this.data.report && this.data.report.nextResetAt > Date.now()) {
+      if (this.data.report.scope === 'today') this.loadFullReport();
+      return;
+    }
     const practiceType = this.data.selectedPracticeType;
     const version = this._loadVersion;
     if (this._reportRequest && this._reportRequest.version === version) return this._reportRequest.promise;
@@ -143,10 +155,13 @@ Page({
     this._reportRequest = request;
     request.promise = (async () => {
       try {
-        const reports = await this.requestPracticeReports(teamId, teamInfo);
+        // 旧版云函数忽略 scope 并返回完整报表，不需要再次请求。
+        const todayOnly = !isDataTeam(teamId) && this.data.recordTab === 'today';
+        const reports = await this.requestPracticeReports(teamId, teamInfo, { reportContext, todayOnly });
         if (!isCurrent()) return;
-        this.applyReports(reports);
+        this.applyReports(reports, todayOnly);
         this.scheduleReset(Number(this.data.report.nextResetAt));
+        if (this.data.report.scope === 'today') this.loadFullReport();
       } catch (error) {
         if (isCurrent()) this.setData({ reportError: error.message || '练习数据暂时无法加载' });
       } finally {
@@ -157,6 +172,32 @@ Page({
     return request.promise;
   },
 
+  // 旧微信团队的累计练习和历史仍使用完整报表。失败时保留已加载的今日数据。
+  async loadFullReport() {
+    const { teamId } = this.data;
+    const version = this._loadVersion;
+    // 邀请复核也会替换名册，不能让更早发出的历史请求恢复旧权限。
+    const roster = this._teamMembers;
+    const isCurrent = () => !this._unloaded && this._isVisible && this._teamInfoReady && version === this._loadVersion &&
+      this._teamMembers === roster && this.data.report?.scope === 'today' && this.data.teamId === teamId && this.data.isMember &&
+      this._viewerKey === getViewerKey(teamId) && this._viewerOpenid === wx.getStorageSync('userOpenId');
+    if (isDataTeam(teamId) || !isCurrent() ||
+        this.data.isSaving || this.data.isDeleting || this.data.removingMemberId || this.data.roleChangingMemberId) return;
+    if (this._historyRequest && this._historyRequest.version === version && this._historyRequest.roster === roster) return;
+    const request = this._historyRequest = { version, roster };
+    if (this.data.historyError) this.setData({ historyError: '' });
+    try {
+      const full = await this.callTeam('getTeamPracticeReport', { teamId });
+      if (!isCurrent()) return;
+      this.applyReport(full);
+      this.scheduleReset(this.data.report.nextResetAt);
+    } catch (error) {
+      if (isCurrent()) this.setData({ historyError: error.message || '历史统计暂时无法加载' });
+    } finally {
+      if (this._historyRequest === request) this._historyRequest = null;
+    }
+  },
+
   async loadTeamData() {
     if (!this.data.teamId) return;
     const teamId = this.data.teamId;
@@ -164,9 +205,9 @@ Page({
     const viewerKey = getViewerKey(this.data.teamId);
     if (this._viewerOpenid !== openid || this._viewerKey !== viewerKey || this._viewerTeamId !== teamId) {
       this.resetInvitation();
-      this._reportMembers = [];
       this._historySortOrders = {};
-      this.setData({ teamInfo: null, report: null, practiceReports: [], historyPracticeType: '', todaySummary: null, overview: null, historySummary: null, teamMembers: [], todayMembers: [], historyMembers: [], isMember: false, isCreator: false, isDeputy: false, deputyCount: 0, settingsOpen: false, settingsError: '', isChoosingIcon: false });
+      this.setData({ teamInfo: null, ...this.resetReportLists(), historyPracticeType: '', ...this.rosterData([]),
+        isMember: false, isCreator: false, isDeputy: false, deputyCount: 0, settingsOpen: false, settingsError: '', isChoosingIcon: false });
     }
     if (this.data.isDeleting || this.data.isSaving || this.data.removingMemberId || this.data.roleChangingMemberId) return;
     if (this.data.isLoading && this._loadingOpenid === openid && this._loadingViewerKey === viewerKey && this._loadingTeamId === teamId) return;
@@ -182,8 +223,7 @@ Page({
     this._viewerKey = viewerKey;
     this._viewerTeamId = teamId;
     const isCurrent = () => !this._unloaded && version === this._loadVersion && this.data.teamId === teamId && wx.getStorageSync('userOpenId') === openid && getViewerKey(this.data.teamId) === viewerKey;
-    this._reportMembers = [];
-    this.setData({ isLoading: true, loadError: '', reportError: '', report: null, practiceReports: [], todaySummary: null, overview: null, historySummary: null, teamMembers: [], todayMembers: [], historyMembers: [] });
+    this.setData({ isLoading: true, loadError: '', ...this.resetReportLists(), ...this.rosterData([]) });
     try {
       const team = await this.callTeam('getTeamInfo', { teamId });
       if (!isCurrent()) return;
@@ -196,7 +236,7 @@ Page({
         return;
       }
       this.updateLocalTeamCache(team);
-      this.setData({ ...this.teamRoleData(team), teamMembers: this.profileMembers(team.members || [], team), isMember: true,
+      this.setPracticeData({ ...this.teamRoleData(team), ...this.rosterData(this.profileMembers(team.members || [], team)), isMember: true,
         hasGoal: Number.isInteger((this.practiceFor(team) || team).dailyGoalMinutes) && (this.practiceFor(team) || team).dailyGoalMinutes > 0 });
       this._teamInfoReady = true;
       if (!this.data.isCreator && !this.data.isDeputy) {
@@ -204,7 +244,7 @@ Page({
       }
       wx.setNavigationBarTitle({ title: team.name });
       this.setData({ isLoading: false });
-      if (this.data.currentTab === 'records') await this.loadTeamReport();
+      if (this.data.currentTab === 'records') await this.loadTeamReport(team);
     } catch (error) {
       if (!isCurrent()) return;
       this.setData({ teamInfo: null, isCreator: false, isDeputy: false, deputyCount: 0, isMember: false, settingsOpen: false, loadError: error.message || '团队信息暂时无法加载' });
@@ -246,22 +286,27 @@ Page({
     flush();
   },
 
-  requestPracticeReports(teamId, teamInfo) {
+  requestPracticeReports(teamId, teamInfo, { reportContext, todayOnly } = {}) {
     return Promise.all(this.practicesFor(teamInfo).map(practice => this.callTeam('getTeamPracticeReport', {
-      teamId, ...(isDataTeam(teamId) ? { practiceType: practice.practiceType } : {})
+      teamId, ...(isDataTeam(teamId) ? { practiceType: practice.practiceType, ...(reportContext ? { reportContext } : {}) }
+        : todayOnly ? { scope: 'today' } : {})
     })));
   },
 
-  validateReport(report, practiceType) {
-    const counts = ['todayMinutes', 'practiceDays', 'qualifiedDays', 'belowGoalDays', 'missedDays', 'unmetDays', 'totalMinutes'];
+  validateReport(report, practiceType, allowToday) {
+    const todayOnly = report && report.scope === 'today';
+    const counts = todayOnly ? ['todayMinutes', 'todayPracticeCount'] :
+      ['todayMinutes', 'practiceDays', 'qualifiedDays', 'belowGoalDays', 'missedDays', 'unmetDays', 'totalMinutes'];
     const summaryKeys = ['memberCount', 'notPracticedCount', 'belowGoalCount', 'qualifiedCount'];
     const validCount = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
     if (!report || report.teamId !== this.data.teamInfo._id ||
         isDataTeam(this.data.teamId) && report.practiceType !== practiceType || !validDate(report.businessDate) ||
         !report.settings || !(report.settings.practiceStartDate === null ? validDate(report.settings.effectivePracticeStartDate) : validDate(report.settings.practiceStartDate)) ||
         !(report.settings.dailyGoalMinutes === null || (Number.isInteger(report.settings.dailyGoalMinutes) && report.settings.dailyGoalMinutes >= 1 && report.settings.dailyGoalMinutes <= maxGoal(report.practiceType || this.data.teamInfo.practiceType))) || report.settings.dayBoundaryHour !== 2 ||
-        !report.history || !validCount(report.history.totalDays) || !validDate(report.history.startDate) || !validDate(report.history.endDate) ||
+        (todayOnly ? !allowToday || isDataTeam(this.data.teamId) || !report.overview || !validCount(report.overview.activityRate) :
+          !report.history || !validCount(report.history.totalDays) || !validDate(report.history.startDate) || !validDate(report.history.endDate)) ||
         !report.summary || !summaryKeys.every(key => validCount(report.summary[key])) || !Array.isArray(report.members) ||
+        todayOnly && report.summary.memberCount !== report.members.length ||
         !report.members.every(member => member && member.openid && statusLabels[member.todayStatus] && counts.every(key => validCount(member[key]))) ||
         new Set(report.members.map(member => member.openid)).size !== report.members.length ||
         !Number.isFinite(report.nextResetAt)) {
@@ -270,65 +315,81 @@ Page({
     if (report.nextResetAt <= Date.now()) throw new Error('练习日已更新，请刷新查看最新数据');
   },
 
-  reportView(report, practice, team) {
+  reportView(report, practice) {
     const config = practiceConfig(practice.practiceType);
     const goal = report.settings.dailyGoalMinutes;
     const hasGoal = goal !== null;
-    const profiles = new Map(this.data.teamMembers.map(({ practices, summaryLabel, completedPracticeCount, ...profile }) => [profile.openid, profile]));
-    const members = this.profileMembers(report.members.map(member => ({ ...profiles.get(member.openid), ...member })), team).map(member => ({
-      ...member, practiceType: practice.practiceType, name: config.name, unit: config.unit, hasGoal, dailyGoalMinutes: goal,
-      statusLabel: member.todayStatus === 'below_goal' && config.unit !== '分钟' ? '数量不足' : statusLabels[member.todayStatus],
-      todayMinutesLabel: this.formatMinutes(member.todayMinutes),
-      totalMinutesLabel: this.formatMinutes(member.totalMinutes),
-      historyRateLabel: formatHistoryRate(hasGoal ? member.qualifiedDays : member.practiceDays, report.history.totalDays),
-      cumulativeMinutesLabel: this.formatMinutes(member.cumulativeMinutes === undefined ? member.totalMinutes + member.todayMinutes : member.cumulativeMinutes),
-      lastPracticeLabel: this.formatLastPractice(member),
-      remainingMinutesLabel: hasGoal ? this.formatMinutes(Math.max(0, goal - member.todayMinutes)) : '',
-      progress: !hasGoal ? 0 : member.todayStatus === 'qualified' ? 100 : Math.min(99, Math.floor(member.todayMinutes / goal * 100))
-    }));
+    const { members, ...metadata } = report;
     const historySortOrder = this._historySortOrders && this._historySortOrders[practice.practiceType] || 'desc';
     return { practiceType: practice.practiceType, name: config.name, unit: config.unit,
-      belowGoalLabel: config.unit === '分钟' ? '时长不足' : '数量不足', hasGoal, report, members,
-      historySummary: this.buildHistorySummary(report),
-      historySortOrder, historyMembers: this.sortHistoryMembers(members, hasGoal, historySortOrder),
-      historyRangeLabel: `${report.history.startDate.replace(/-/g, '.')} — ${report.history.endDate.replace(/-/g, '.')}` };
+      belowGoalLabel: config.unit === '分钟' ? '时长不足' : '数量不足', hasGoal, report: metadata,
+      historySummary: report.history ? this.buildHistorySummary(report) : null, historySortOrder,
+      historyRangeLabel: report.history ? `${report.history.startDate.replace(/-/g, '.')} — ${report.history.endDate.replace(/-/g, '.')}` : '' };
+  },
+
+  practiceProgress(member, view) {
+    const { practiceType, name, unit, hasGoal } = view;
+    const goal = view.report.settings.dailyGoalMinutes;
+    return {
+      practiceType, name, unit, hasGoal, dailyGoalMinutes: goal,
+      todayStatus: member.todayStatus, todayMinutes: member.todayMinutes, todayPracticeCount: member.todayPracticeCount,
+      statusLabel: member.todayStatus === 'below_goal' && unit !== '分钟' ? '数量不足' : statusLabels[member.todayStatus],
+      todayMinutesLabel: this.formatMinutes(member.todayMinutes),
+      remainingMinutesLabel: hasGoal ? this.formatMinutes(Math.max(0, goal - member.todayMinutes)) : '',
+      progress: !hasGoal ? 0 : member.todayStatus === 'qualified' ? 100 : Math.min(99, Math.floor(member.todayMinutes / goal * 100))
+    };
   },
 
   applyReport(report) {
     this.applyReports([report]);
   },
 
-  applyReports(reports) {
+  applyReports(reports, allowToday = false) {
     const practices = this.practicesFor(this.data.teamInfo);
     if (!Array.isArray(reports) || reports.length !== practices.length) throw new Error('练习数据暂不完整，请刷新重试');
-    reports.forEach((report, index) => this.validateReport(report, practices[index].practiceType));
+    reports.forEach((report, index) => this.validateReport(report, practices[index].practiceType, allowToday));
     const first = reports[0];
-    const memberIds = report => report.members.map(member => member.openid).sort().join('\n');
+    const memberMaps = reports.map(report => new Map(report.members.map(member => [member.openid, member])));
     const rolesKey = report => JSON.stringify([report.creator, [...(report.deputyLeaders || [])].sort()]);
-    if (reports.some(report => report.businessDate !== first.businessDate || report.nextResetAt !== first.nextResetAt ||
-        memberIds(report) !== memberIds(first) || rolesKey(report) !== rolesKey(first))) {
+    if (reports.some((report, index) => index && (report.businessDate !== first.businessDate || report.nextResetAt !== first.nextResetAt ||
+        report.members.length !== first.members.length || !report.members.every(member => memberMaps[0].has(member.openid)) ||
+        rolesKey(report) !== rolesKey(first)))) {
       throw new Error('功课数据已更新，请刷新后重试');
     }
-    let team = this.data.teamInfo;
+    const previous = this.data.teamInfo;
+    let team = previous;
     if (typeof first.creator === 'string' && Array.isArray(first.deputyLeaders)) {
       const leader = first.members.find(member => member.openid === first.creator);
       team = { ...team, creator: first.creator, creatorName: leader && leader.nickname || '团队成员', deputyLeaders: first.deputyLeaders, members: first.members };
     }
     const roleData = this.teamRoleData(team);
-    const views = reports.map((report, index) => this.reportView(report, practices[index], roleData.teamInfo));
+    const teamInfo = isDataTeam(this.data.teamId) ? roleData.teamInfo : { ...roleData.teamInfo, ...first.settings };
+    const views = reports.map((report, index) => this.reportView(report, practices[index]));
     const hasMultiplePractices = views.length > 1;
     const todayHasGoal = views.some(view => view.hasGoal);
-    const memberMaps = views.map(view => new Map(view.members.map(member => [member.openid, member])));
-    const members = views[0].members.map(member => {
-      const progress = memberMaps.map(map => map.get(member.openid));
+    const profiles = new Map(this._teamMembers.map(member => [member.openid, member]));
+    const roster = this.profileMembers(first.members.map(member => {
+      const profile = profiles.get(member.openid);
+      return { openid: member.openid, nickname: member.nickname || profile?.nickname,
+        ...(!hasMultiplePractices && first.history ? {
+          totalPracticeCount: member.totalPracticeCount,
+          cumulativeMinutesLabel: this.formatMinutes(member.cumulativeMinutes ?? member.totalMinutes + member.todayMinutes),
+          lastPracticeLabel: this.formatLastPractice(member)
+        } : {}),
+        avatarUrl: member.avatarUrl || profile?.avatarUrl, bijingStudentNumber: member.bijingStudentNumber ?? profile?.bijingStudentNumber };
+    }), roleData.teamInfo);
+    const members = roster.map(profile => {
+      const progress = memberMaps.map((map, index) => this.practiceProgress(map.get(profile.openid), views[index]));
       const completedPracticeCount = progress.filter(item => ['qualified', 'practiced'].includes(item.todayStatus)).length;
-      if (!hasMultiplePractices) return { ...member, practices: progress, completedPracticeCount, summaryLabel:
-        member.todayStatus === 'not_practiced' ? '今天的练习，还未开始' : member.todayStatus === 'below_goal'
-          ? `距离目标还差 ${member.remainingMinutesLabel} ${member.unit}` : todayHasGoal ? '今日目标已完成' : '今天已完成练习' };
+      if (!hasMultiplePractices) {
+        const member = progress[0];
+        return { ...profile, ...member, practices: progress, completedPracticeCount, summaryLabel:
+          member.todayStatus === 'not_practiced' ? '今天的练习，还未开始' : member.todayStatus === 'below_goal'
+            ? `距离目标还差 ${member.remainingMinutesLabel} ${member.unit}` : todayHasGoal ? '今日目标已完成' : '今天已完成练习' };
+      }
       const todayStatus = progress.every(item => item.todayStatus === 'not_practiced') ? 'not_practiced'
         : completedPracticeCount < progress.length ? 'below_goal' : todayHasGoal ? 'qualified' : 'practiced';
       // 不同功课的分钟、次数和件数各自保留，不能相加为成员的练习量。
-      const { todayMinutes, totalMinutes, cumulativeMinutes, ...profile } = member;
       return { ...profile, todayStatus, practices: progress, completedPracticeCount,
         statusLabel: todayStatus === 'not_practiced' ? '尚未练习' : todayStatus === 'below_goal' ? '未完成' : '全部完成',
         summaryLabel: `已完成 ${completedPracticeCount} / ${progress.length} 项功课` };
@@ -340,37 +401,46 @@ Page({
       qualifiedCount: members.filter(member => member.todayStatus === 'qualified').length,
       practicedCount: members.filter(member => member.todayStatus === 'practiced').length
     } : first.summary;
-    const activeMemberCount = members.filter(member => member.practices.some(practice => practice.todayStatus !== 'not_practiced')).length;
+    const activeMemberCount = members.length - todaySummary.notPracticedCount;
     const overview = hasMultiplePractices ? {
       memberCount: members.length, activeMemberCount,
-      totalPracticeCount: views.reduce((sum, view) => sum + (Number(view.report.overview && view.report.overview.totalPracticeCount) ||
-        view.members.reduce((count, member) => count + (Number(member.totalPracticeCount) || 0), 0)), 0),
+      totalPracticeCount: reports.reduce((sum, report) => sum + (Number(report.overview && report.overview.totalPracticeCount) ||
+        report.members.reduce((count, member) => count + (Number(member.totalPracticeCount) || 0), 0)), 0),
       activityRate: members.length ? Math.round(activeMemberCount / members.length * 100) : 0
     } : first.overview || null;
     const defaultView = views[0];
     const date = new Date(`${first.businessDate}T00:00:00Z`);
     const nextDay = new Date(date.getTime() + DAY_MS);
+    // 全量记录只留在逻辑层。视图只接收统计概要、可见卡片和当前选中的历史排名。
     this._reportMembers = members;
-    this.setPracticeData({ ...roleData, report: first, practiceReports: views,
+    this._practiceMembers = memberMaps;
+    this._historyMembers = [];
+    this.setPracticeData({ ...roleData, report: defaultView.report, practiceReports: views,
       historyPracticeType: views.some(view => view.practiceType === this.data.historyPracticeType) ? this.data.historyPracticeType : defaultView.practiceType,
       hasMultiplePractices, todayHasGoal, todaySummary,
       todayBelowGoalLabel: hasMultiplePractices ? '未完成' : defaultView.belowGoalLabel,
       todayPracticeRuleLabel: hasMultiplePractices ? `共 ${views.length} 项功课 · 查看规则` : defaultView.hasGoal ? `每日目标 ${first.settings.dailyGoalMinutes} ${defaultView.unit}` : '未设置每日目标',
       hasGoal: defaultView.hasGoal,
       todayFilter: !todayHasGoal && (this.data.todayFilter === 'qualified' || !hasMultiplePractices && this.data.todayFilter === 'below_goal') || todayHasGoal && this.data.todayFilter === 'practiced' ? 'attention' : this.data.todayFilter,
-      overview, historySummary: defaultView.historySummary, historyMembers: defaultView.historyMembers,
-      teamMembers: [...members].sort((a, b) => Number(b.isCreator) - Number(a.isCreator) || Number(b.isDeputy) - Number(a.isDeputy) || a.nickname.localeCompare(b.nickname)),
-      teamInfo: isDataTeam(this.data.teamId) ? roleData.teamInfo : { ...roleData.teamInfo, ...first.settings },
+      overview, historySummary: defaultView.historySummary, historyMembers: [], historyError: '',
+      ...this.rosterData(roster.sort((a, b) => Number(b.isCreator) - Number(a.isCreator) || Number(b.isDeputy) - Number(a.isDeputy) || a.nickname.localeCompare(b.nickname))),
+      teamInfo,
       selectedPractice: { ...(this.data.selectedPractice || {}), ...first.settings },
       attentionCount: todaySummary.notPracticedCount + todaySummary.belowGoalCount,
       dayLabel: `${date.getUTCMonth() + 1}月${date.getUTCDate()}日`, nextDayLabel: `${nextDay.getUTCMonth() + 1}月${nextDay.getUTCDate()}日`,
       historyRangeLabel: defaultView.historyRangeLabel, dateMax: first.businessDate, reportError: ''
     });
     if (typeof first.creator === 'string' && Array.isArray(first.deputyLeaders)) {
-      this.updateLocalTeamCache(this.data.teamInfo);
+      // 大名单同步写入两份本地缓存，仅在报表修正了团队资料时重写。
+      if (teamInfo.creatorName !== previous.creatorName || rolesKey(teamInfo) !== rolesKey(previous) ||
+          teamInfo.members.length !== previous.members.length || teamInfo.members.some((id, i) => previous.members[i] !== id) ||
+          (!isDataTeam(this.data.teamId) && Object.keys(first.settings).some(key => teamInfo[key] !== previous[key]))) {
+        this.updateLocalTeamCache(teamInfo);
+      }
       if (!this.data.isCreator && !this.data.isDeputy) { this.resetInvitation(); this.cancelReminder(); }
     }
-    this.updateTodayMembers();
+    this.updateTodayMembers(this.data.todayMembers.length);
+    if (this.data.recordTab === 'history') this.updateHistoryMembers();
   },
 
   buildHistorySummary(report) {
@@ -420,7 +490,8 @@ Page({
     const currentPractice = this.practiceFor(team);
     const practice = practiceConfig(currentPractice.practiceType || team.practiceType);
     return { selectedPracticeType: practice.type, selectedPractice: currentPractice,
-      practiceOptions: this.practicesFor(team).map(item => ({ ...item, ...practiceConfig(item.practiceType) })), teamInfo: { ...team, deputyLeaders }, isCreator,
+      practiceOptions: this.practicesFor(team).map(item => ({ ...item, ...practiceConfig(item.practiceType) })),
+      teamInfo: { ...team, members, memberCount: members.length, deputyLeaders }, isCreator,
       practiceTypeName: practice.name, practiceUnit: practice.unit, goalMax: maxGoal(practice.type),
       belowGoalLabel: practice.unit === '分钟' ? '时长不足' : '数量不足',
       isDeputy: !isCreator && !!openid && deputyLeaders.includes(openid), deputyCount: deputyLeaders.length,
@@ -428,7 +499,9 @@ Page({
   },
 
   practicesFor(team) {
-    return isDataTeam(team._id) && Array.isArray(team.practices) && team.practices.length ? team.practices : [{ ...team, practiceType: team.practiceType || 'sitting' }];
+    if (isDataTeam(team._id) && Array.isArray(team.practices) && team.practices.length) return team.practices;
+    return [{ practiceType: team.practiceType || 'sitting', practiceStartDate: team.practiceStartDate,
+      effectivePracticeStartDate: team.effectivePracticeStartDate, dailyGoalMinutes: team.dailyGoalMinutes }];
   },
 
   practiceFor(team = this.data.teamInfo) {
@@ -464,13 +537,50 @@ Page({
     return (Math.floor((value + Number.EPSILON * Math.max(1, value)) * 100) / 100).toString();
   },
 
-  updateTodayMembers() {
+  rosterData(members) {
+    this._teamMembers = members;
+    return { teamMembers: members.slice(0, Math.max(MEMBER_PAGE_SIZE, this.data.teamMembers.length)) };
+  },
+
+  updateTodayMembers(visible = MEMBER_PAGE_SIZE) {
     const filter = this.data.todayFilter;
     const priority = { not_practiced: 0, below_goal: 1, qualified: 2, practiced: 2 };
     const members = (this._reportMembers || []).filter(member => filter === 'all' ||
       (filter === 'attention' ? ['not_practiced', 'below_goal'].includes(member.todayStatus) : member.todayStatus === filter));
     members.sort((a, b) => priority[a.todayStatus] - priority[b.todayStatus] || (this.data.hasMultiplePractices ? a.completedPracticeCount - b.completedPracticeCount : a.todayMinutes - b.todayMinutes) || a.nickname.localeCompare(b.nickname));
-    this.setPracticeData({ todayMembers: members });
+    this._todayMembers = members;
+    this.setPracticeData({ todayMembers: members.slice(0, Math.max(MEMBER_PAGE_SIZE, visible)) });
+  },
+
+  updateHistoryMembers() {
+    const index = this.data.practiceReports.findIndex(item => item.practiceType === this.data.historyPracticeType);
+    const view = this.data.practiceReports[index];
+    if (!view || !view.report.history) return;
+    const byId = this._practiceMembers[index];
+    const members = this._reportMembers.map(({ openid, nickname, avatar, isCreator, isDeputy }) => {
+      const member = byId.get(openid);
+      return { openid, nickname, avatar, isCreator, isDeputy,
+        practiceDays: member.practiceDays, qualifiedDays: member.qualifiedDays, missedDays: member.missedDays,
+        unmetDays: member.unmetDays, belowGoalDays: member.belowGoalDays,
+        totalMinutesLabel: this.formatMinutes(member.totalMinutes),
+        historyRateLabel: formatHistoryRate(view.hasGoal ? member.qualifiedDays : member.practiceDays, view.report.history.totalDays) };
+    });
+    this._historyMembers = this.sortHistoryMembers(members, view.hasGoal, view.historySortOrder);
+    this.setPracticeData({ historyMembers: this._historyMembers.slice(0, MEMBER_PAGE_SIZE) });
+  },
+
+  onReachBottom() {
+    if (!this._isVisible || !this.data.isMember || this._viewerKey !== getViewerKey(this.data.teamId)) return;
+    const field = this.data.currentTab === 'members' ? 'teamMembers' :
+      this.data.recordTab === 'history' ? 'historyMembers' : 'todayMembers';
+    const list = this[`_${field}`];
+    const start = this.data[field].length;
+    if (!list || start >= list.length) return;
+    const patch = {};
+    for (let i = start; i < Math.min(start + MEMBER_PAGE_SIZE, list.length); i++) {
+      patch[`${field}[${i}]`] = list[i];
+    }
+    this.setPracticeData(patch);
   },
 
   switchTab(event) {
@@ -482,7 +592,12 @@ Page({
 
   switchRecordTab(event) {
     const tab = event.currentTarget.dataset.tab;
-    if (tab === 'today' || tab === 'history') this.setData({ recordTab: tab });
+    if (tab !== 'today' && tab !== 'history') return;
+    this.setData({ recordTab: tab });
+    if (tab === 'history' && !this.data.historyMembers.length) {
+      if (this.data.report?.scope === 'today' && !this.data.historyError) this.loadFullReport();
+      else this.updateHistoryMembers();
+    }
   },
 
   switchHistoryPractice(event) {
@@ -491,6 +606,7 @@ Page({
     if (practiceType === this.data.historyPracticeType ||
         !this.data.practiceReports.some(view => view.practiceType === practiceType)) return;
     this.setData({ historyPracticeType: practiceType });
+    this.updateHistoryMembers();
   },
 
   historyRankingView(event) {
@@ -512,18 +628,18 @@ Page({
     if (!view || view.historySortOrder === dataset.order) return;
     this._historySortOrders = { ...this._historySortOrders, [view.practiceType]: dataset.order };
     const index = this.data.practiceReports.indexOf(view);
-    const historyMembers = this.sortHistoryMembers(view.members, view.hasGoal, dataset.order);
-    this.setPracticeData({
-      [`practiceReports[${index}].historySortOrder`]: dataset.order,
-      [`practiceReports[${index}].historyMembers`]: historyMembers,
-      ...(index === 0 ? { historyMembers } : {})
-    });
+    this.setData({ [`practiceReports[${index}].historySortOrder`]: dataset.order });
+    if (view.practiceType === this.data.historyPracticeType) this.updateHistoryMembers();
   },
 
   showHistoryRanking(event) {
     const view = this.historyRankingView(event);
     if (!view) return;
-    this.setData({ currentTab: 'records', recordTab: 'history', historyPracticeType: view.practiceType }, () => {
+    if (view.practiceType !== this.data.historyPracticeType || !this.data.historyMembers.length) {
+      this.setData({ historyPracticeType: view.practiceType });
+      this.updateHistoryMembers();
+    }
+    this.setData({ currentTab: 'records', recordTab: 'history' }, () => {
       wx.pageScrollTo({ selector: `#history-members-${view.practiceType}`, duration: 300 });
     });
   },
@@ -686,7 +802,7 @@ Page({
 
   openHistoryDetails(event) {
     const dataset = event && event.currentTarget && event.currentTarget.dataset || {};
-    const { teamId, teamInfo, isMember, teamMembers } = this.data;
+    const { teamId, teamInfo, isMember } = this.data;
     const practiceType = dataset.practiceType || this.data.selectedPracticeType;
     if (dataset.practiceType !== undefined && !this.practicesFor(teamInfo || {}).some(item => item.practiceType === practiceType)) return;
     const view = this.data.practiceReports.find(item => item.practiceType === practiceType);
@@ -699,7 +815,7 @@ Page({
         !['unmet', 'not_practiced', 'below_goal', 'all'].includes(dataset.filter)) return;
     let memberQuery = '';
     if (dataset.memberOpenid !== undefined) {
-      const member = teamMembers.find(item => item.openid === dataset.memberOpenid);
+      const member = this._teamMembers.find(item => item.openid === dataset.memberOpenid);
       if (!member) return;
       memberQuery = `&memberOpenid=${encodeURIComponent(member.openid)}&memberName=${encodeURIComponent(member.nickname)}`;
     }
@@ -709,7 +825,7 @@ Page({
 
   openMemberRecords(event) {
     const dataset = event && event.currentTarget && event.currentTarget.dataset || {};
-    const { teamId, teamInfo, isMember, teamMembers } = this.data;
+    const { teamId, teamInfo, isMember } = this.data;
     const practiceType = dataset.practiceType || this.data.selectedPracticeType;
     if (dataset.practiceType !== undefined && !this.practicesFor(teamInfo || {}).some(item => item.practiceType === practiceType)) return;
     const view = this.data.practiceReports.find(item => item.practiceType === practiceType);
@@ -717,7 +833,7 @@ Page({
     if (!isMember || !teamInfo || teamInfo._id !== teamId || typeof teamId !== 'string' || !teamId ||
         !this._viewerOpenid || wx.getStorageSync('userOpenId') !== this._viewerOpenid || this._viewerKey !== getViewerKey(teamId) ||
         typeof dataset.memberOpenid !== 'string' || !['month', 'day'].includes(dataset.view)) return;
-    const member = teamMembers.find(item => item.openid === dataset.memberOpenid);
+    const member = this._teamMembers.find(item => item.openid === dataset.memberOpenid);
     if (!member) return;
     const reportDate = dataset.recordScope === 'history' && report && report.history
       ? report.history.endDate : report && report.businessDate;
@@ -1041,13 +1157,12 @@ Page({
       if (!isCurrent()) return;
       changed = true;
       const updatedTeam = { ...this.data.teamInfo, ...result.data, _id: teamId };
-      const profiles = new Map(this.data.teamMembers.map(item => [item.openid, item]));
+      const profiles = new Map(this._teamMembers.map(item => [item.openid, item]));
       updatedTeam.members = (updatedTeam.members || []).map(id => typeof id === 'string' ? profiles.get(id) || { openid: id } : id);
       const roles = this.teamRoleData(updatedTeam);
-      this._reportMembers = [];
       this.updateLocalTeamCache(roles.teamInfo);
-      this.setData({ ...roles, teamMembers: this.profileMembers(updatedTeam.members, roles.teamInfo),
-        report: null, practiceReports: [], todaySummary: null, overview: null, historySummary: null, todayMembers: [], historyMembers: [], settingsOpen: false });
+      this.setPracticeData({ ...roles, ...this.rosterData(this.profileMembers(updatedTeam.members, roles.teamInfo)),
+        ...this.resetReportLists(), settingsOpen: false });
       if (this._isVisible) wx.showToast({ title: role === 'leader' ? '已交接团长' : isDeputy ? '已设为副团长' : '已取消副团长', icon: 'success' });
     } catch (error) {
       if (isCurrent() && this._isVisible) wx.showModal({ title: `${title}失败`, content: error.message || '请稍后重试', showCancel: false });
@@ -1088,11 +1203,9 @@ Page({
       if (!isCurrent()) return;
       removed = true;
       // 云端已确认移除，立即清除旧统计，避免刷新失败时继续显示该成员。
-      this._reportMembers = [];
-      const teamMembers = this.data.teamMembers.filter(item => item.openid !== memberOpenid);
+      const teamMembers = this._teamMembers.filter(item => item.openid !== memberOpenid);
       const roles = this.teamRoleData({ ...this.data.teamInfo, members: teamMembers, memberCount: teamMembers.length });
-      this.setData({ ...roles, teamMembers,
-        report: null, practiceReports: [], todaySummary: null, overview: null, historySummary: null, todayMembers: [], historyMembers: [] });
+      this.setPracticeData({ ...roles, ...this.rosterData(teamMembers), ...this.resetReportLists() });
       wx.showToast({ title: '已移除成员', icon: 'success' });
     } catch (error) {
       if (isCurrent()) wx.showModal({ title: '移除失败', content: error.message || '请稍后重试', showCancel: false });
@@ -1188,6 +1301,7 @@ Page({
       if (!this._unloaded) {
         this.setData({ isSaving: false });
         if (isCurrent() && this.data.report) this.scheduleReset(this.data.report.nextResetAt);
+        if (isCurrent() && this.data.report?.scope === 'today') this.loadFullReport();
         if (isCurrent() && this._isVisible && !this.data.report && !this.data.reportError &&
             (!this._teamInfoReady || this.data.currentTab === 'records')) await this.loadTeamData();
         if ((wx.getStorageSync('userOpenId') !== openid || getViewerKey(this.data.teamId) !== viewerKey) && this._isVisible) this.loadTeamData();
@@ -1218,6 +1332,15 @@ Page({
       this._viewerTeamId === this.data.teamId && this.data.teamInfo._id === this.data.teamId;
   },
 
+  invalidateInviteAccess(message) {
+    this.resetInvitation();
+    this.cancelReminder();
+    this._teamInfoReady = false;
+    this._loadVersion++;
+    this.clearResetTimer();
+    this.setData({ ...this.resetReportLists(), isLoading: false, reportError: message, inviteError: message });
+  },
+
   async prepareInvite() {
     if (!this.canInviteTeam() || this.data.isPreparingInvite) return;
     const prepared = this._preparedInvite;
@@ -1240,16 +1363,15 @@ Page({
         const isMember = team.isActive !== false && (typeof team.isMember === 'boolean' ? team.isMember :
           team.creator === openid || (team.members || []).some(member => (typeof member === 'string' ? member : member.openid) === openid));
         const roles = this.teamRoleData(team);
-        this.setData({ ...roles, isMember,
-          teamMembers: this.profileMembers(team.members || [], team) });
+        this.setPracticeData({ ...roles, isMember, ...this.rosterData(this.profileMembers(team.members || [], team)) });
+        if (isMember) this.updateLocalTeamCache(team);
         if (!isMember || (!roles.isCreator && !roles.isDeputy)) {
-          this.resetInvitation();
-          this._teamInfoReady = false;
-          this.setData({ isCreator: false, isDeputy: false, inviteError: '团队或邀请权限已变化，请刷新团队后重试' });
+          this.invalidateInviteAccess('团队或邀请权限已变化，请刷新团队后重试');
+          this.setData({ isCreator: false, isDeputy: false });
           wx.showToast({ title: '邀请权限已变化，请刷新团队', icon: 'none' });
           return;
         }
-        this.updateLocalTeamCache(team);
+        if (this.data.report?.scope === 'today') this.loadFullReport();
       }
       const invite = canReuse ? prepared : await this.callTeam('generateInvite', {
         teamId, inviterName: wx.getStorageSync('userNickname') || ''
@@ -1280,9 +1402,7 @@ Page({
     } catch (error) {
       if (isCurrent()) {
         if (canReuse) {
-          this.resetInvitation();
-          this._teamInfoReady = false;
-          this.setData({ inviteError: `${error.message || '邀请权限暂时无法确认'}，请刷新团队后重试` });
+          this.invalidateInviteAccess(`${error.message || '邀请权限暂时无法确认'}，请刷新团队后重试`);
         } else this.setData({ inviteReady: false, inviteError: error.message || '邀请准备失败，请重试' });
       }
     } finally {
@@ -1346,6 +1466,7 @@ Page({
       wx.hideLoading();
       if (!this._unloaded) {
         this.setData({ isDeleting: false });
+        if (this.data.report?.scope === 'today') this.loadFullReport();
         if ((wx.getStorageSync('userOpenId') !== openid || getViewerKey(this.data.teamId) !== viewerKey) && this._isVisible) this.loadTeamData();
       }
     }

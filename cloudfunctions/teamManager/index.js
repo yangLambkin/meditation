@@ -12,6 +12,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const PRACTICE_BOUNDARY_HOUR = 2;
 const DEFAULT_DAILY_GOAL_MINUTES = 20;
 const MEMBER_BATCH_SIZE = 20;
+const REPORT_BATCH_CONCURRENCY = 5;
 const ADMIN_PAGE_SIZE = 50;
 const ADMIN_ACTIONS = new Set(['adminListTeams', 'adminTeamMembers', 'adminTransferLeader', 'adminAuditLogs']);
 
@@ -47,7 +48,7 @@ exports.main = async (event = {}) => {
       }
       case 'getTeamMembersCheckinData': return await getTeamMembersCheckinData(data, openid);
       case 'getMemberWeekCheckin': return await getMemberWeekCheckin(data, openid);
-      case 'getTeamPracticeReport': return await getTeamPracticeReport(data.teamId, openid, data.month);
+      case 'getTeamPracticeReport': return await getTeamPracticeReport(data, openid);
       case 'getTeamHistoryDetails': return await getTeamHistoryDetails(data, openid);
       case 'getTeamMemberPracticeRecords': return await getTeamMemberPracticeRecords(data, openid);
       case 'generateInvite': return await generateInvite(data, openid);
@@ -200,7 +201,8 @@ function deputyIds(team) {
 
 function memberRole(team, openid) {
   const isCreator = openid === team.creator;
-  const isDeputy = deputyIds(team).includes(openid);
+  // 仅为已核实的当前成员生成卡片，无需为每人重新构造完整成员集合。
+  const isDeputy = !isCreator && Array.isArray(team.deputyLeaders) && team.deputyLeaders.includes(openid);
   return { isCreator, isDeputy, role: isCreator ? 'creator' : isDeputy ? 'deputy' : 'member' };
 }
 
@@ -696,8 +698,18 @@ function practiceHistoryWindow(context, requestedMonth) {
   return { startDate, endDate, totalDays, month, minMonth, maxMonth };
 }
 
+function practiceWindowFilter(filter, startDate, endDate) {
+  // meditationManager 新增、编辑、迁移时写入的 v2 date 已按北京时间 02:00 归属。
+  // 旧记录可能保存自然日甚至错日，保留带时间戳的旧记录，再由 practiceSession 精确判断。
+  const date = startDate === endDate ? startDate : db.command.gte(startDate).and(db.command.lte(endDate));
+  return db.command.and([filter, db.command.or([
+    { date },
+    { businessDayVersion: db.command.neq(2), timestamp: db.command.exists(true) }
+  ])]);
+}
+
 // 汇总卡片与按日明细共用记录归属、时长累加及资料读取，避免统计口径漂移。
-async function aggregateTeamPractice({ ids, startDate, businessDate, now }) {
+async function aggregateTeamPractice({ ids, businessDate, now }, { startDate, endDate }) {
   const totals = new Map(ids.map(id => [id, new Map()]));
   const activity = new Map(ids.map(id => [id, {
     totalPracticeCount: 0, todayPracticeCount: 0, minutes: { sum: 0, correction: 0 },
@@ -705,26 +717,22 @@ async function aggregateTeamPractice({ ids, startDate, businessDate, now }) {
   }]));
   const profiles = new Map();
 
-  for (let offset = 0; offset < ids.length; offset += MEMBER_BATCH_SIZE) {
-    const batch = ids.slice(offset, offset + MEMBER_BATCH_SIZE);
+  async function readBatch(batch) {
     const filter = { _openid: db.command.in(batch) };
     const users = await readAll(db.collection('users').where(filter)
       .field({ _id: true, _openid: true, nickName: true, avatarUrl: true, bijingBound: true, bijingStudentNumber: true }).orderBy('_id', 'asc'));
     mergeMemberProfiles(profiles, users);
 
-    // 旧记录的timestamp存在数字/ISO/数字字符串三种类型，date又是自然日。
-    // 仅按date裁剪会漏掉次日凌晨或旧的错日数据，因此按当前成员分批扫描，
-    // 只投影统计必需字段，逐页归属02:00业务日，不读取日记和感受内容。
     let cursor = null;
     for (;;) {
       // 读取期间新增/删除前面的记录会改变skip偏移；按最后一条_id继续，
       // 避免同一条打卡重复累计或漏掉后一页记录而误判是否达标。
       const pageFilter = cursor === null ? filter : { ...filter, _id: db.command.gt(cursor) };
-      const result = await db.collection('meditation_records').where(pageFilter)
+      const result = await db.collection('meditation_records').where(practiceWindowFilter(pageFilter, startDate, endDate))
         .field({ _id: true, _openid: true, date: true, timestamp: true, duration: true, source: true, dateSource: true })
         .orderBy('_id', 'asc').limit(PAGE_SIZE).get();
       for (const record of result.data) {
-        const session = practiceSession(record, startDate, businessDate, now);
+        const session = practiceSession(record, startDate, endDate, now);
         if (!session) continue;
         const { date, timestamp, duration: minutes } = session;
         const hasTimestamp = timestamp !== null;
@@ -749,6 +757,15 @@ async function aggregateTeamPractice({ ids, startDate, businessDate, now }) {
       cursor = result.data[result.data.length - 1]._id;
     }
   }
+  // 各批成员互不重叠，可限量并行；同一成员仍按 _id 逐页顺序累加。
+  const stride = MEMBER_BATCH_SIZE * REPORT_BATCH_CONCURRENCY;
+  for (let start = 0; start < ids.length; start += stride) {
+    const pending = [];
+    for (let offset = start; offset < Math.min(ids.length, start + stride); offset += MEMBER_BATCH_SIZE) {
+      pending.push(readBatch(ids.slice(offset, offset + MEMBER_BATCH_SIZE)));
+    }
+    await Promise.all(pending);
+  }
   return { totals, activity, profiles };
 }
 
@@ -765,13 +782,16 @@ function practiceStatus(minutes, goal) {
     meetsGoal(minutes, goal) ? 'qualified' : 'below_goal';
 }
 
-async function getTeamPracticeReport(teamId, openid, month) {
+async function getTeamPracticeReport({ teamId, month, scope }, openid) {
   // 一次请求只读取一次当前时间，避免恰好跨02:00时今日与历史窗口不一致。
   const context = await teamPracticeContext(teamId, openid, Date.now());
   const { team, ids, settings, businessDate, hasGoal } = context;
   const history = practiceHistoryWindow(context, month);
   const { startDate, endDate, totalDays } = history;
-  const { totals, activity, profiles } = await aggregateTeamPractice(context);
+  const todayOnly = scope === 'today';
+  const { totals, activity, profiles } = await aggregateTeamPractice(context, {
+    startDate: todayOnly ? businessDate : context.startDate, endDate: businessDate
+  });
 
   const summary = { memberCount: ids.length, notPracticedCount: 0, practicedCount: 0, belowGoalCount: 0, qualifiedCount: 0 };
   const members = ids.map(id => {
@@ -782,6 +802,10 @@ async function getTeamPracticeReport(teamId, openid, month) {
     if (todayStatus === 'not_practiced') summary.notPracticedCount++;
     else if (todayStatus === 'below_goal') summary.belowGoalCount++;
     else if (todayStatus === 'qualified') summary.qualifiedCount++;
+    const memberActivity = activity.get(id);
+    const today = { ...memberPracticeProfile(team, id, profiles),
+      todayMinutes, todayStatus, todayPracticeCount: memberActivity.todayPracticeCount };
+    if (todayOnly) return today;
     let practiceDays = 0;
     let qualifiedDays = 0;
     const historicalMinutes = { sum: 0, correction: 0 };
@@ -793,12 +817,10 @@ async function getTeamPracticeReport(teamId, openid, month) {
     }
     const belowGoalDays = hasGoal ? practiceDays - qualifiedDays : 0;
     const missedDays = totalDays - practiceDays;
-    const memberActivity = activity.get(id);
     return {
-      ...memberPracticeProfile(team, id, profiles),
-      todayMinutes, todayStatus, practiceDays, qualifiedDays, belowGoalDays, missedDays,
+      ...today, practiceDays, qualifiedDays, belowGoalDays, missedDays,
       unmetDays: hasGoal ? belowGoalDays + missedDays : 0, totalMinutes: historicalMinutes.sum,
-      totalPracticeCount: memberActivity.totalPracticeCount, todayPracticeCount: memberActivity.todayPracticeCount,
+      totalPracticeCount: memberActivity.totalPracticeCount,
       cumulativeMinutes: memberActivity.minutes.sum,
       lastPracticeAt: memberActivity.lastPracticeAt, lastPracticeDate: memberActivity.lastPracticeDate
     };
@@ -806,10 +828,10 @@ async function getTeamPracticeReport(teamId, openid, month) {
   return { success: true, data: {
     teamId, businessDate, creator: team.creator, deputyLeaders: deputyIds(team),
     nextResetAt: Date.parse(`${businessDate}T02:00:00+08:00`) + DAY_MS,
-    settings, history, summary, members,
+    settings, ...(todayOnly ? { scope: 'today' } : { history }), summary, members,
     overview: {
       memberCount: ids.length,
-      totalPracticeCount: members.reduce((count, member) => count + member.totalPracticeCount, 0),
+      ...(todayOnly ? {} : { totalPracticeCount: members.reduce((count, member) => count + member.totalPracticeCount, 0) }),
       activeMemberCount: summary.practicedCount,
       activityRate: ids.length ? Math.round(summary.practicedCount / ids.length * 100) : 0
     }
@@ -841,7 +863,8 @@ async function getTeamHistoryDetails(data, openid) {
   const filter = !hasGoal && ['unmet', 'below_goal'].includes(requestedFilter) ? 'not_practiced' : requestedFilter;
   const items = [];
   if (totalDays > 0) {
-    const { totals, profiles } = await aggregateTeamPractice({ ...context, ids });
+    const { totals, profiles } = await aggregateTeamPractice({ ...context, ids },
+      { startDate, endDate: cursor ? cursor.date : endDate });
     // 时长不足只可能发生在已有练习的日期；稀疏日期集合避免多年空白记录的无效遍历。
     const practicedDates = filter === 'below_goal'
       ? [...new Set(ids.flatMap(id => [...totals.get(id).keys()]))]

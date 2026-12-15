@@ -8,3 +8,4 @@
   </view>
   <button class="recorder-submit" bindtap="completeCheckIn" loading="{{submitting}}" disabled="{{submitting || completed}}">确定</button>
 </view>
+<student-binding-reminder />

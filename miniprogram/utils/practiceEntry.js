@@ -5,9 +5,9 @@ function openSettings() {
   wx.navigateTo({ url: '/pages/practiceSettings/practiceSettings' });
 }
 
-function openCustomRecord(page, owner, choice) {
+function openCustomRecord(page, owner, choice, entry) {
   try {
-    if (custom.getHiddenIds(owner).includes(choice.practiceId)) {
+    if (!(entry && page.data.screen === 'history') && custom.getHiddenIds(owner).includes(choice.practiceId)) {
       wx.showToast({ title: '功课入口已更新，请重新选择', icon: 'none' });
       return false;
     }
@@ -17,7 +17,7 @@ function openCustomRecord(page, owner, choice) {
   }
   const practice = { id: choice.practiceId, name: choice.name, mode: choice.mode,
     unit: choice.mode === 'journal' ? null : choice.unit };
-  page.setData({ recordContext: { owner, practice } });
+  page.setData({ recordContext: { owner, practice, ...(entry ? { entry } : {}) } });
   return true;
 }
 
@@ -97,15 +97,16 @@ const pickerMethods = {
   },
   onRecordSaved() {
     if (!this.data.recordContext) return;
+    const editing = !!this.data.recordContext.entry;
     this.closeRecordForm();
-    wx.showToast({ title: '已保存', icon: 'success' });
-    if (this.data.screen === 'home') return this.refresh();
+    wx.showToast({ title: editing ? '已更新' : '已保存', icon: 'success' });
+    if (this.data.screen === 'home' || this.data.screen === 'history') return this.refresh();
   },
   onRecordInvalidBinding(event) {
     if (!this.data.recordContext) return;
     this.closeRecordForm();
     wx.showToast({ title: event.detail.message, icon: 'none' });
-    if (this.data.screen === 'home') return this.refresh();
+    if (this.data.screen === 'home' || this.data.screen === 'history') return this.refresh();
   },
   openEntrySettings() {
     if (finishSelection(this)) openSettings();

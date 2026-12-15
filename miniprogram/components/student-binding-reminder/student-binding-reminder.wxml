@@ -1,0 +1,16 @@
+<view wx:if="{{visible && !deferred}}" class="modal" catchtouchmove="noop">
+  <view class="modal-mask"></view>
+  <view class="dialog" aria-role="dialog" aria-label="绑定学号">
+    <view class="dialog-header"><text class="dialog-title">绑定学号</text></view>
+    <view class="dialog-body">
+      <text class="message">绑定本人的必经之路学号，即可记录功课并查看统计。</text>
+      <checkbox-group bindchange="selectOptOut">
+        <label class="option"><checkbox value="hide" checked="{{optOut}}" color="#947949" />不再显示</label>
+      </checkbox-group>
+    </view>
+    <view class="dialog-footer">
+      <button class="secondary-button" bindtap="dismiss">暂不绑定</button>
+      <button class="primary-button" bindtap="dismiss" data-action="bind">去绑定</button>
+    </view>
+  </view>
+</view>

@@ -19,7 +19,7 @@ function deferred() {
   return { promise, resolve };
 }
 function create(name, overrides = {}, options = { id: '7' }) {
-  const state = { owner: { id: 1 }, pending: null, operations: [], modal: null, routes: [] };
+  const state = { owner: { id: 1 }, pending: null, operations: [], modal: null, routes: [], previousPage: null, backDelta: 0 };
   const hidden = new Map();
   const api = {
     getOwner: () => state.owner, sameOwner: (a, b) => !!a && !!b && a.id === b.id,
@@ -38,11 +38,12 @@ function create(name, overrides = {}, options = { id: '7' }) {
   };
   let page;
   const wx = { showToast() {}, showModal(options) { state.modal = options; }, stopPullDownRefresh() {},
-    navigateTo(options) { state.routes.push(options.url); } };
+    navigateTo(options) { state.routes.push(options.url); },
+    navigateBack(options) { state.backDelta = options.delta; } };
   function load(file, require) {
     const module = { exports: {} };
-    const wrap = vm.runInThisContext('(function (module, require, Page, wx) {' + fs.readFileSync(path.join(root, file)) + '\n})');
-    wrap(module, require, definition => { page = definition; }, wx);
+    const wrap = vm.runInThisContext('(function (module, require, Page, wx, getCurrentPages) {' + fs.readFileSync(path.join(root, file)) + '\n})');
+    wrap(module, require, definition => { page = definition; }, wx, () => [state.previousPage, page].filter(Boolean));
     return module.exports;
   }
   const shared = load('page.js', () => api);
@@ -54,6 +55,20 @@ function create(name, overrides = {}, options = { id: '7' }) {
   return { page, state, api };
 }
 
+test('the custom list opens system practice settings or returns to the existing settings page', async () => {
+  const { page, state } = create('practices', { list: async () => [] });
+  await page.onShow();
+  state.previousPage = { route: 'pages/practices/practices' };
+  page.openPracticeSettings();
+  assert.deepEqual(state.routes, ['/pages/practiceSettings/practiceSettings']);
+  assert.equal(state.backDelta, 0);
+
+  state.previousPage = { route: 'pages/practiceSettings/practiceSettings' };
+  page.openPracticeSettings();
+  assert.equal(state.backDelta, 1);
+  assert.equal(state.routes.length, 1);
+});
+
 test('opening the list renders cached definitions before the network and keeps edits during refresh', async () => {
   const remote = deferred();
   const cached = { id: 7, name: '原名称', mode: 'count', unit: '遍', archivedAt: null, hasRecords: false };
@@ -64,6 +79,7 @@ test('opening the list renders cached definitions before the network and keeps e
   const refresh = page.onShow();
   assert.equal(page.data.loading, true);
   assert.deepEqual(page.data.practices.map(item => item.id), [7, 8]);
+  assert.equal(page.data.activeCount, 1);
   page.onVisibilityChange(event({ id: 7 }, false));
   page.openEditor(event({ id: 7 }));
   page.setName(event({}, '我的修改'));
@@ -152,6 +168,7 @@ test('one list keeps source order within each status and archived definitions ca
   } });
   await page.onShow();
   assert.deepEqual(page.data.practices.map(item => item.id), [5, 3, 7, 2]);
+  assert.equal(page.data.activeCount, 2);
   page.openPractice(event({ id: 7 }));
   assert.deepEqual(state.routes, ['/subpackages/custom/pages/entries/entries?id=7']);
   page.openEditor(event({ id: 7 }));
@@ -160,6 +177,24 @@ test('one list keeps source order within each status and archived definitions ca
   assert.deepEqual(state.operations[0].payload, { name: '诵读', mode: 'count', unit: '页' });
   await page.toggleArchive(event({ id: 7 }));
   assert.deepEqual(state.operations[1].payload, { archived: false });
+});
+
+test('managing practices works with an all-archived list and resets for a new account', async () => {
+  const { page, state, api } = create('practices', { list: async () => [{ ...sample, archivedAt: '2020-02-02' }] });
+  await page.onShow();
+  assert.equal(page.data.activeCount, 0);
+  assert.equal(page.data.managing, false);
+  page.toggleManagement();
+  assert.equal(page.data.managing, true);
+  page.openEditor(event({ id: 7 }));
+  page.closeEditor();
+  assert.equal(page.data.managing, true);
+  api.list = async () => [sample];
+  state.owner = { id: 2 };
+  await page.onShow();
+  assert.equal(page.data.activeCount, 1);
+  assert.equal(page.data.managing, false);
+  assert.deepEqual(state.operations, []);
 });
 
 test('record visibility persists independently of archive state and rolls back failed changes', async () => {
@@ -275,6 +310,27 @@ test('custom entry cards open shared details while edit and delete taps stay on 
   assert.match(system, /<include src="[^"]+\/practiceDetail\.wxml"/);
 });
 
+test('record management closes when changing dates or removing the last record', async () => {
+  const { page, api } = create('entries');
+  await page.onShow();
+  assert.equal(page.data.managing, false);
+  page.toggleManagement();
+  assert.equal(page.data.managing, true);
+  await page.changeMonth(event({}, '2020-02-01'));
+  assert.equal(page.data.month, '2020-02');
+  assert.equal(page.data.managing, false);
+  page.toggleManagement();
+  await page.selectDay(event({ date: '2020-02-06' }));
+  assert.equal(page.data.managing, false);
+  page.toggleManagement();
+  assert.equal(page.data.date, '2020-02-06');
+  assert.equal(page.data.managing, true);
+  api.entries = async (_, id, params) => month(sample, params, []);
+  await page.reload();
+  assert.equal(page.data.managing, false);
+  assert.equal(page.data.date, '2020-02-06');
+});
+
 test('month, day and page selects cannot apply stale results from prior queries', async () => {
   const late = deferred(), calls = [];
   let holdDay = true;
@@ -296,6 +352,62 @@ test('month, day and page selects cannot apply stale results from prior queries'
   await page.selectDay(event({ date: '2020-03-06' }));
   await page.changePage(event({ delta: 1 }));
   assert.deepEqual(calls.at(-1), { month: '2020-03', date: '2020-03-06', page: 2, pageSize: 10 });
+});
+
+test('custom statistics use full month summaries, add months for a year and show the lifetime totals', async () => {
+  const practice = { ...sample, totalValue: 294, activeDays: 27, recordCount: 44 };
+  const queries = [];
+  const { page } = create('statistics', { entries: async (_, id, query) => {
+    assert.equal(id, 7);
+    assert.equal(query.pageSize, 1);
+    queries.push(query.month);
+    const n = Number(query.month.slice(5));
+    return { practice, records: [entry], daily: [{ date: query.month + '-01', value: n * 2 }],
+      monthSummary: { totalValue: n * 2, activeDays: 1, recordCount: n } };
+  } }, { id: '7', date: '2020-09-01' });
+  await page.onShow();
+  assert.equal(page.data.month, '2020-09');
+  assert.deepEqual(page.data.summary, { totalValue: 18, activeDays: 1, recordCount: 9 });
+  assert.deepEqual(page.data.rows, [{ label: '2020-09-01', value: 18 }]);
+  queries.length = 0;
+  await page.changePeriod(event({ period: 'year' }));
+  assert.deepEqual(queries, Array.from({ length: 12 }, (_, i) => '2020-' + String(i + 1).padStart(2, '0')));
+  assert.deepEqual(page.data.summary, { totalValue: 156, activeDays: 12, recordCount: 78 });
+  assert.equal(page.data.rows[11].value, 24);
+  await page.changeDate(event({}, '2019'));
+  assert.equal(page.data.year, '2019');
+  assert.ok(queries.slice(12).every(month => month.startsWith('2019-')));
+  await page.changePeriod(event({ period: 'all' }));
+  assert.equal(page.data.summary.totalValue, 294);
+  assert.equal(page.data.summary.activeDays, 27);
+  assert.equal(page.data.summary.recordCount, 44);
+  assert.deepEqual(page.data.rows, []);
+});
+
+test('switching periods stops obsolete yearly reads and incomplete years can be retried', async () => {
+  const late = deferred(), queries = [];
+  let offline = true;
+  const journal = { ...sample, mode: 'journal', unit: null, recordCount: 8, totalValue: 8 };
+  const { page } = create('statistics', { entries: async (_, id, params) => {
+    queries.push(params.month);
+    if (params.month.endsWith('-02')) await late.promise;
+    if (offline && params.month.endsWith('-08')) throw new Error('读取八月统计失败');
+    return month(journal, params);
+  } }, { id: '7', month: '2020-01' });
+  await page.onShow();
+  const year = page.changePeriod(event({ period: 'year' }));
+  await page.changePeriod(event({ period: 'all' }));
+  late.resolve();
+  await year;
+  assert.equal(page.data.summary.totalValue, 8);
+  assert.equal(queries.includes('2020-04'), false);
+  await page.changePeriod(event({ period: 'year' }));
+  assert.equal(page.data.summary, null);
+  assert.equal(page.data.readError, '读取八月统计失败');
+  offline = false;
+  await page.reload();
+  assert.equal(page.data.readError, '');
+  assert.equal(page.data.summary.recordCount, 12);
 });
 
 test('archived practices allow historical correction or deletion while disallowing new entries', async () => {

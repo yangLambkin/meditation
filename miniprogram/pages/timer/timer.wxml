@@ -215,3 +215,4 @@
     </view>
   </view>
 </view>
+<student-binding-reminder deferred="{{isRunning || isPaused || showCompletionDialog}}" />

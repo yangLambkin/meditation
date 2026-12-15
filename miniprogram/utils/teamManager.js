@@ -237,11 +237,16 @@ class TeamManager {
         return { success: true, data: this.teams };
       }
       const failedSources = Array.isArray(result.failedSources) ? result.failedSources : [];
-      const retained = this.loadTeamsFromStorage().filter(team => failedSources.includes(gateway.isDataTeam(teamIdOf(team)) ? 'bijing' : 'wechat'));
-      const combined = [...retained, ...teams];
-      this.teams = combined.filter((team, index) => team && team._id && team.isActive !== false &&
-        combined.findIndex(item => item && teamIdOf(item) === teamIdOf(team)) === index)
-        .map(team => ({ ...team, members: memberIdsOf(team), cloudId: team._id, isActive: true }));
+      const retained = failedSources.length ? this.loadTeamsFromStorage().filter(team =>
+        failedSources.includes(gateway.isDataTeam(teamIdOf(team)) ? 'bijing' : 'wechat')) : [];
+      const seen = new Set(), merged = [];
+      for (const team of retained.length ? retained.concat(teams) : teams) {
+        if (!team || seen.has(teamIdOf(team))) continue;
+        seen.add(teamIdOf(team));
+        if (!team._id || team.isActive === false) continue;
+        merged.push({ ...team, members: memberIdsOf(team), cloudId: team._id, isActive: true });
+      }
+      this.teams = merged;
       this.saveTeamsToStorage(openid);
       // 空快照也必须清理缓存，包括旧版本遗留的无 cloudId 团队。
       this.cleanupJoinedTeamsFromCloud(this.teams);

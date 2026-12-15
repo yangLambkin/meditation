@@ -287,3 +287,4 @@
     </view>
   </view>
 </view>
+<student-binding-reminder />

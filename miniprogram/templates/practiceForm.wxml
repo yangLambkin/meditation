@@ -39,8 +39,8 @@
           <text class="word-count">{{formContent.length}} / 1000</text>
         </view>
         <view wx:if="{{formType === 'observation' || formType === 'custom-journal'}}" class="field observation-field">
-          <text class="label">{{formType === 'custom-journal' ? '正文' : '观察内容'}} <text class="required">必填</text></text>
-          <textarea class="textarea observation-textarea" value="{{formContent}}" bindinput="onFormContent" maxlength="5000" placeholder="{{formType === 'custom-journal' ? '写下这次功课的记录' : '记录当下看见的念头、习气和模式……'}}" disabled="{{formBusy || formPending || formBlocked}}" aria-label="{{formType === 'custom-journal' ? '正文，必填' : '观察内容，必填'}}"/>
+          <text class="label">{{formType === 'custom-journal' ? '正文' : '觉察内容'}} <text class="required">必填</text></text>
+          <textarea class="textarea observation-textarea" value="{{formContent}}" bindinput="onFormContent" maxlength="5000" placeholder="{{formType === 'custom-journal' ? '写下这次功课的记录' : '记录当下看见的念头、习气和模式……'}}" disabled="{{formBusy || formPending || formBlocked}}" aria-label="{{formType === 'custom-journal' ? '正文，必填' : '觉察内容，必填'}}"/>
           <text class="word-count">{{formContent.length}} / 5000</text>
         </view>
         <view wx:else class="field">

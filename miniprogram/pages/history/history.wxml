@@ -50,3 +50,4 @@
   </view>
   </block>
 </view>
+<student-binding-reminder />

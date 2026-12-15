@@ -8,6 +8,7 @@ button.stats-period.selected { color: #9c8050; background: #f5f1e8; border-color
 .period-heading .card-title { margin-bottom: 0; }
 .period-summary .headline-stats { padding-top: 20rpx; }
 .period-summary .metric { min-width: 0; }
+.type-filter > text, .metric-name, .day-stats-name, .period-heading .caption { word-break: break-all; white-space: normal; }
 .metric-value { overflow-wrap: anywhere; }
 .year-month { display: flex; align-items: center; gap: 16rpx; min-height: 76rpx; padding: 0 4rpx; border-radius: 10rpx; }
 .year-month-label { flex: 0 0 64rpx; color: #596273; font-size: 25rpx; }
@@ -18,3 +19,4 @@ button.stats-period.selected { color: #9c8050; background: #f5f1e8; border-color
 .year-month-future { padding-right: 18rpx; }
 .year-month-future .year-month-label, .year-month-future .year-month-value { color: #c2c6cc; }
 .stats-history-note { padding: 0 8rpx; }
+.day-custom-error { padding: 0 32rpx; }

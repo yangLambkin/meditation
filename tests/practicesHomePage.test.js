@@ -8,6 +8,9 @@ const { plain, deferred, failure, createPage, persistedQueue } = require('./help
 const createHome = options => createPage({ ...options, screen: 'home' });
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const types = ['sitting', 'walking', 'instant', 'learning', 'kindness', 'clapping', 'observation'];
+const personalRows = (amount, day = '2026-10-31') => amount ? [{
+  id: 1, amount, occurredAt: day + ' 12:00:00', displayDate: day, body: ''
+}] : [];
 const record = (id, type = 'walking', recordDate = '2026-10-31') => ({
   id, type, recordDate, durationMinutes: 2, count: 1, content: '帮助他人',
   occurredAt: `${recordDate} 09:00:00`
@@ -437,7 +440,7 @@ test('a cold records tab presents system and personal cards together even when s
   const list = deferred(), amount = deferred();
   const h = createHome({ customList: () => list.promise,
     summary: () => ({ totals: [{ type: 'walking', totalValue: 15 }] }) });
-  h.customApi.todayValue = () => amount.promise;
+  h.customApi.recentEntries = () => amount.promise;
   const snapshots = observeData(h.page);
   assert.deepEqual(plain(h.page.data.homeCards), []);
   h.page.onShow();
@@ -453,7 +456,7 @@ test('a cold records tab presents system and personal cards together even when s
   for (const data of rendered) assert.deepEqual(data.homeCards.map(item => item.type), expected);
   assert.equal(h.page.data.homeCards.find(item => item.type === 'walking').value, 15);
   assert.equal(h.page.data.homeCards.at(-1).loaded, false);
-  amount.resolve(2);
+  amount.resolve(personalRows(2));
   await settle();
   assert.equal(h.page.data.homeCards.at(-1).value, 2);
   h.page.onHide();
@@ -463,7 +466,7 @@ test('a warm records tab restores visible definitions on reopening and keeps the
   const previous = createHome({ customList: () => [
     { id: 3, name: '感恩', unit: '次', recordCount: 1 }, { id: 9, name: '读经', unit: '遍', recordCount: 1 }
   ] });
-  previous.customApi.todayValue = async () => 20;
+  previous.customApi.recentEntries = async () => personalRows(20);
   await previous.page.refresh();
   previous.preferences.saveHiddenTypes(['walking']);
   previous.customApi.setPracticeVisible(previous.customApi.getOwner(), 3, false);
@@ -497,6 +500,7 @@ test('a failed first list and a revoked binding both leave system practices avai
   assert.deepEqual(cards(), types);
   assert.equal(h.page.data.homeCardsReady, true);
   assert.ok(h.page.data.customError);
+  assert.equal(h.page.data.customBindingRequired, false);
   error = null;
   await h.page.refresh();
   assert.deepEqual(cards(), [...types, 'custom-9']);
@@ -504,13 +508,97 @@ test('a failed first list and a revoked binding both leave system practices avai
   await h.page.refresh();
   assert.deepEqual(cards(), types);
   assert.ok(h.page.data.customError);
+  assert.equal(h.page.data.customBindingRequired, true);
+});
+
+test('personal cards restore confirmed daily values before refresh, including zero and offline totals', async () => {
+  const definitions = [
+    { id: 3, name: '读经', unit: '遍', recordCount: 1 },
+    { id: 4, name: '日记', unit: null, recordCount: 0 }
+  ];
+  const today = '2026-10-31';
+  const rows = amount => [{ id: 51, occurredAt: today + ' 08:00:00', displayDate: today, amount }];
+  const original = createHome({ customList: () => definitions });
+  original.customApi.recentEntries = async () => rows(7);
+  await original.page.refresh();
+
+  const list = deferred(), delayed = deferred();
+  const h = createHome({ initialStorage: original.storage, customList: () => list.promise });
+  const labels = () => plain(h.page.data.homeCards.filter(card => card.practiceId).map(card => card.valueLabel));
+  h.customApi.recentEntries = () => delayed.promise;
+  assert.deepEqual(labels(), ['7', '0'], 'first render uses confirmed amounts from this practice day');
+  const stale = h.page.refresh();
+  list.resolve(definitions);
+  await settle();
+  assert.deepEqual(labels(), ['7', '0'], 'retain cached amounts while reading entries');
+  h.customApi.recentEntries = async () => rows(12);
+  await h.page.refresh();
+  delayed.resolve(rows(8));
+  await stale;
+  assert.deepEqual(labels(), ['12', '0']);
+  h.customApi.recentEntries = async () => { throw new Error('网络断开'); };
+  await h.page.refresh();
+  assert.ok(h.page.data.customError);
+  assert.deepEqual(labels(), ['12', '0']);
+  const reopened = createHome({ initialStorage: h.storage });
+  assert.equal(reopened.page.data.homeCards.find(card => card.practiceId === 3).valueLabel, '12');
+});
+
+test('confirmed save releases the cards while the replacement totals are still pending', async () => {
+  const summary = deferred(), list = deferred();
+  let refreshing = false;
+  const h = createHome({
+    summary: () => refreshing ? summary.promise : { totals: [{ type: 'walking', totalValue: 12 }] },
+    customList: () => {
+      if (!refreshing) throw failure('NETWORK_ERROR', '自定义列表暂不可用');
+      return list.promise;
+    }
+  });
+  await h.page.refresh();
+  h.page.openForm('walking');
+  h.page.onFormValue({ detail: { value: '3' } });
+  refreshing = true;
+  const saving = h.page.saveForm();
+  await settle();
+  assert.equal(h.page.data.showForm, false);
+  assert.equal(h.page.data.formBusy, false);
+  assert.deepEqual(plain(h.page.data.homeCards.map(card => card.type)), types);
+  assert.equal(h.page.data.homeCards.find(card => card.type === 'walking').value, 12);
+  h.page.openPracticeCard({ currentTarget: { dataset: { type: 'instant' } } });
+  assert.equal(h.page.data.showForm, true);
+  assert.equal(h.page.data.formType, 'instant');
+  list.resolve([]);
+  summary.resolve({ totals: [{ type: 'walking', totalValue: 15 }] });
+  await saving;
+  assert.equal(h.page.data.showForm, true);
+  assert.equal(h.page.data.homeCards.find(card => card.type === 'walking').value, 15);
+});
+
+test('invalidating definitions hides stale personal cards while keeping same-account system cards visible', async () => {
+  const replacement = deferred();
+  const practice = { id: 11, name: '旧功课', unit: '遍', recordCount: 0 };
+  let archived = false;
+  const h = createHome({ customList: () => archived ? replacement.promise : [practice] });
+  const cards = () => plain(h.page.data.homeCards.map(card => card.type));
+  await h.page.refresh();
+  assert.deepEqual(cards(), [...types, 'custom-11']);
+  archived = true;
+  h.customApi.getCachedActivePractices = () => null;
+  const refreshing = h.page.refresh();
+  assert.deepEqual(cards(), types);
+  h.changeOwner({ openid: 'other', studentNumber: '002', bindingVersion: 'v2' });
+  const switched = h.page.refresh();
+  assert.deepEqual(cards(), [], 'a new account starts a fresh grid');
+  replacement.resolve([]);
+  await Promise.all([refreshing, switched]);
+  assert.deepEqual(cards(), types);
 });
 
 test('returning from settings shows newly created custom cards even when every built-in practice is hidden', async () => {
   const definitions = [];
   const h = createHome({ hiddenTypes: types, customList: () => definitions });
   let todayValue = 0;
-  h.customApi.todayValue = async () => todayValue;
+  h.customApi.recentEntries = async () => personalRows(todayValue);
   const cardIds = () => plain(h.page.data.homeCards.map(card => card.practiceId));
   const tap = id => h.page.openPracticeCard({ currentTarget: { dataset: { type: 'custom-' + id } } });
   const owner = h.customApi.getOwner();
@@ -565,11 +653,13 @@ test('custom home cards show amounts and units for the same 02:00 practice day a
   definitions.push({ id: 6, name: '新功课', mode: 'count', unit: '组', archivedAt: null, recordCount: 0, totalValue: 0 });
   const h = createHome({ now: '2026-11-01T00:30:00+08:00', hiddenTypes: types, customList: () => definitions });
   const values = new Map([[1, 5], [2, 28], [3, 45], [4, 2], [5, 0]]);
-  h.customApi.todayValue = async (owner, id, practiceDate, calendarDate) => {
+  h.customApi.recentEntries = async (owner, id, startDate, practiceDate, calendarDate) => {
     assert.deepEqual(plain(owner), plain(h.customApi.getOwner()));
+    assert.equal(startDate, '2026-10-29');
     assert.equal(practiceDate, '2026-10-31');
     assert.equal(calendarDate, '2026-11-01');
-    return values.get(id);
+    return id === 4 ? [{ ...personalRows(1)[0], amount: null }, { ...personalRows(1)[0], id: 2, amount: null }] :
+      personalRows(values.get(id));
   };
   await h.page.refresh();
   assert.equal(h.page.data.displayToday, '2026-10-31');
@@ -578,11 +668,220 @@ test('custom home cards show amounts and units for the same 02:00 practice day a
   ]);
 });
 
+test('recent days interleave personal entries and system records and open the matching detail', async () => {
+  const definitions = [{ id: 5, name: '读经', unit: '遍' }, { id: 6, name: '日记', unit: null }];
+  const h = createHome({ customList: () => definitions, feed: () => ({ records: [record(1)] }) });
+  h.customApi.recentEntries = async (_, id) => id === 5 ? [{
+    ...personalRows(3)[0], body: '读后有感'
+  }] : [{ id: 1, amount: null, occurredAt: '2026-10-31 01:30:00', displayDate: '2026-10-30', body: '日记正文' }];
+  await h.page.refresh();
+  assert.deepEqual(plain(h.page.data.recentGroups.map(group => group.records.map(row => row.key))), [
+    ['custom-5:1', 'walking:1'], ['custom-6:1']
+  ]);
+  const open = key => h.page.openDetail({ currentTarget: { dataset: { key } } });
+  open('custom-6:1');
+  const journal = h.page.data.detail;
+  assert.equal(journal.content, '日记正文');
+  assert.equal(journal.timeLabel, '次日1:30');
+  assert.equal(journal.typeName, '日记');
+  assert.equal(journal.unit, '条');
+  assert.equal(journal.quantity, 1);
+  assert.equal(journal.showReflection, false);
+  open('custom-5:1');
+  const count = h.page.data.detail;
+  assert.equal(count.reflection, '读后有感');
+  assert.equal(count.showReflection, true);
+  assert.equal(count.unit, '遍');
+  assert.equal(count.quantity, 3);
+  assert.ok(count.canEdit && count.canDelete);
+  assert.ok(journal.canEdit && journal.canDelete);
+  h.customApi.setPracticeVisible(h.customApi.getOwner(), 5, false);
+  h.preferences.saveHiddenTypes(types);
+  await h.page.refresh();
+  assert.deepEqual(plain(h.page.data.recentRecords.map(row => row.key)), ['custom-6:1']);
+  assert.equal(h.page.data.homeLoaded, true);
+  assert.equal(h.page.data.homeCards[0].value, 0);
+});
+
+function requestCustomDelete(h, key) {
+  h.page.showRecordActions({ type: 'longpress', currentTarget: { dataset: { key } } });
+  assert.deepEqual(plain(h.calls.actionSheet.itemList), ['编辑功课', '删除记录']);
+  h.calls.actionSheet.success({ tapIndex: 1 });
+  return h.calls.modal.at(-1);
+}
+
+test('long press deletes only the confirmed custom entry and refreshes the list and total', async () => {
+  let rows = [...personalRows(3), { ...personalRows(5)[0], id: 2 }];
+  const writes = [], refresh = deferred();
+  const h = createHome({ feed: () => ({ records: [record(1)] }),
+    customList: () => [{ id: 5, name: '读经', unit: '遍' }, { id: 6, name: '日记', unit: null }],
+    customRequest: ({ action, practiceId, entryId }) => {
+      if (action === 'entries') {
+        if (practiceId === 5 && writes.length) return refresh.promise;
+        const records = practiceId === 5 ? rows : [{ ...personalRows(1)[0], amount: null, body: '日记正文' }];
+        return { records, total: records.length, pageSize: 100 };
+      }
+      writes.push({ action, practiceId, entryId });
+      rows = rows.filter(row => row.id !== entryId);
+      return true;
+    }
+  });
+  await h.page.refresh();
+  const total = () => h.page.data.homeCards.find(card => card.practiceId === 5).value;
+  assert.equal(total(), 8);
+  const cancel = requestCustomDelete(h, 'custom-5:1');
+  assert.equal(h.page.data.detail, null);
+  assert.equal(cancel.title, '删除这条功课？');
+  assert.equal(cancel.confirmText, '删除');
+  cancel.success({ confirm: false });
+  assert.deepEqual(writes, []);
+  const modal = requestCustomDelete(h, 'custom-5:1');
+  assert.deepEqual(writes, []);
+  const deleting = modal.success({ confirm: true });
+  await settle();
+  assert.equal(total(), 5, 'keep the remaining count visible during refresh');
+  assert.deepEqual(plain(h.page.data.recentRecords.map(row => row.key)), ['custom-5:2', 'custom-6:1', 'walking:1']);
+  refresh.resolve({ records: rows, total: rows.length, pageSize: 100 });
+  await deleting;
+  assert.deepEqual(writes, [{ action: 'deleteEntry', practiceId: 5, entryId: 1 }]);
+  assert.equal(h.calls.enqueue.length, 0);
+  assert.equal(h.calls.toast.at(-1).title, '已删除');
+  assert.equal(total(), 5);
+  assert.deepEqual(plain(h.page.data.recentRecords.map(row => row.key)), ['custom-5:2', 'custom-6:1', 'walking:1']);
+});
+
+test('an uncertain custom deletion retries only the matching entry with the original request ID', async () => {
+  const writes = [];
+  const h = createHome({ customList: () => [{ id: 5, name: '日记', unit: null }],
+    customRequest: request => {
+      if (request.action === 'entries') {
+        const records = (writes.length < 2 ? [1, 2] : [2]).map(id =>
+          ({ id, amount: null, occurredAt: '2026-10-31 09:30:00', body: '日记' + id }));
+        return { records, total: records.length, pageSize: 100 };
+      }
+      writes.push(plain(request));
+      if (writes.length === 1) throw new Error('删除超时');
+      return true;
+    }
+  });
+  await h.page.refresh();
+  const confirm = id => requestCustomDelete(h, 'custom-5:' + id).success({ confirm: true });
+  await confirm(1);
+  assert.equal(h.page.data.deleting, false);
+  assert.equal(h.page.data.recentRecords.length, 2);
+  assert.match(h.calls.toast.at(-1).title, /超时/);
+  await confirm(2);
+  assert.equal(writes.length, 1);
+  assert.match(h.calls.toast.at(-1).title, /我的自定义功课/);
+  await confirm(1);
+  assert.deepEqual(writes[1], writes[0]);
+  assert.equal(h.customApi.pending(h.customApi.getOwner()), null);
+  assert.deepEqual(plain(h.page.data.recentRecords.map(row => row.id)), [2]);
+});
+
+test('a custom delete confirmation expires when the binding changes or the entry leaves the list', async () => {
+  for (const change of ['binding', 'removed']) {
+    let rows = personalRows(3);
+    const h = createHome({ customList: () => [{ id: 5, name: '读经', unit: '遍' }] });
+    h.customApi.recentEntries = async () => rows;
+    await h.page.refresh();
+    const owner = h.customApi.getOwner();
+    const modal = requestCustomDelete(h, 'custom-5:1');
+    if (change === 'binding') h.changeOwner({ ...owner, bindingVersion: 'v2' });
+    else {
+      rows = [];
+      await h.page.refresh();
+    }
+    await modal.success({ confirm: true });
+    assert.equal(h.customApi.pending(h.customApi.getOwner()), null);
+    assert.equal(h.calls.enqueue.length, 0);
+  }
+});
+
+test('long journal and system texts stay out of home list updates and remain available in details and edits', async () => {
+  const text = '觉'.repeat(4999);
+  const h = createHome({ customList: () => [{ id: 5, name: '日记', mode: 'journal', unit: null }],
+    feed: () => ({ records: [{ ...record(1, 'observation'), content: text + '乙' }] }) });
+  h.customApi.recentEntries = async () => Array.from({ length: 24 }, (_, index) =>
+    ({ ...personalRows(1)[0], id: index + 1, amount: null, body: text + '甲' }));
+  const setData = h.page.setData;
+  let largest = 0;
+  h.page.setData = function (patch) {
+    largest = Math.max(largest, Buffer.byteLength(JSON.stringify(patch)));
+    setData.call(this, patch);
+  };
+  await h.page.refresh();
+  assert.equal(h.page.data.recentRecords.length, 25);
+  assert.ok(largest < 1024 * 1024, 'largest setData payload was ' + largest + ' bytes');
+  assert.equal(h.page.data.recentGroups[0].records[0].preview, '觉'.repeat(30) + '…');
+  const event = key => ({ type: 'longpress', currentTarget: { dataset: { key } } });
+  h.page.openDetail(event('custom-5:1'));
+  assert.equal(h.page.data.detail.content, text + '甲');
+  h.page.closeDetail();
+  h.page.showRecordActions(event('observation:1'));
+  h.calls.actionSheet.success({ tapIndex: 0 });
+  assert.equal(h.page.data.formContent, text + '乙');
+});
+
+test('confirmed deletion drops the affected practice from the offline feed and preserves unrelated totals', async () => {
+  let deleted = false;
+  const h = createHome({
+    customList: () => [{ id: 3, name: '日记', unit: null, recordCount: deleted ? 1 : 2 },
+      { id: 4, name: '读经', unit: '遍', recordCount: 1 }],
+    customRequest: ({ action, practiceId }) => {
+      if (action === 'deleteEntry') {
+        deleted = true;
+        return true;
+      }
+      if (deleted) throw failure('NETWORK_ERROR', '离线');
+      const records = practiceId === 3 ? [1, 2].map(id => ({ id, body: '日记' + id, amount: null, occurredAt: '2026-10-31 10:00:00' }))
+        : personalRows(7);
+      return { records, total: records.length, pageSize: 100 };
+    }
+  });
+  h.page.onShow();
+  await settle();
+  const values = () => plain(h.page.data.homeCards.filter(card => card.practiceId).map(card => card.value));
+  assert.deepEqual(values(), [2, 7]);
+  const deletedRecord = { currentTarget: { dataset: { key: 'custom-3:2' } } };
+  h.page.openDetail(deletedRecord);
+  assert.equal(h.page.data.detail.content, '日记2');
+  h.page.onHide();
+  await h.customApi.save(h.customApi.getOwner(), { action: 'deleteEntry', practiceId: 3, entryId: 2 });
+  h.page.onShow();
+  assert.deepEqual(values(), [null, 7]);
+  assert.equal(h.page.data.detail, null);
+  await settle();
+  assert.ok(h.page.data.customError);
+  assert.deepEqual(values(), [null, 7]);
+  assert.deepEqual(plain(h.page.data.recentRecords.map(row => row.key)), ['custom-4:1']);
+  h.page.openDetail(deletedRecord);
+  assert.equal(h.page.data.detail, null);
+  h.page.onHide();
+});
+
+test('a delayed read cannot repopulate the cache after an entry change', async () => {
+  const before = deferred();
+  let reads = 0;
+  const h = createHome({ customList: () => [{ id: 3, name: '读经', unit: '遍', recordCount: 1 }],
+    customRequest: () => ({ id: 1, practiceId: 3 }) });
+  h.customApi.recentEntries = async () => ++reads === 1 ? before.promise : personalRows(9);
+  const loading = h.page.refresh();
+  await settle();
+  const owner = h.customApi.getOwner();
+  await h.customApi.save(owner, { action: 'updateEntry', practiceId: 3, entryId: 1, payload: { amount: 9 } });
+  before.resolve(personalRows(1));
+  await loading;
+  assert.equal(h.page.data.homeCards.at(-1).value, 9);
+  assert.equal(h.customApi.getCachedTodayValues(owner, h.page.data.displayToday)[3].value, 9);
+  assert.equal(h.page.data.recentRecords[0].quantity, 9);
+});
+
 test('a delayed custom list from before settings changes cannot restore an obsolete card', async () => {
   const oldList = deferred();
   let calls = 0;
   const h = createHome({ customList: () => ++calls === 1 ? oldList.promise : [{ id: 41, name: '新功课', unit: '次' }] });
-  h.customApi.todayValue = async () => 0;
+  h.customApi.recentEntries = async () => [];
   const previous = h.page.refresh();
   h.page.onHide();
   h.page.onShow();
@@ -752,7 +1051,11 @@ test('home template shows interactive daily cards, a three-day records heading a
   assert.match(home, /class="home-practice-unit">{{item\.unit}}/);
   assert.doesNotMatch(home, /记一笔|{{todayLoaded \? item\.valueLabel : '—'}}/);
   assert.match(home, /recentGroups/);
+  assert.match(home, /wx:elif="{{todayError && !todayFailure\.requiresBinding}}"[^\n]+data-scope="today"/);
+  assert.match(home, /wx:if="{{customError && !customBindingRequired}}"[^\n]+bindtap="refresh"/);
+  assert.match(home, /wx:if="{{homeError}}" is="read-failure"[^\n]+scope: 'home'/);
   assert.match(home, /<text class="home-section-title">最近三天记录<\/text>/);
+  assert.match(home, /点击记录查看详情，长按可编辑或删除/);
   assert.doesNotMatch(home, /今天的记录/);
   assert.match(home, /data-view="detail"[^>]*bindtap="openRecords"|bindtap="openRecords"[^>]*data-view="detail"/);
   assert.match(home, /明细与统计/);
@@ -816,6 +1119,25 @@ test('disabled home does not request data or open an entry and hidden built-in p
   assert.equal(hidden.calls.summary.length, 0);
   assert.equal(hidden.page.data.homeLoading, false);
   assert.equal(hidden.page.data.todayLoading, false);
+});
+
+test('a draft cannot transfer to a different account or a replacement student binding', async () => {
+  for (const changeAccount of [true, false]) {
+    const h = createHome();
+    if (changeAccount) {
+      h.changeOwner(null);
+      h.storage.userOpenId = 'oz-first';
+    }
+    h.storage.practiceRecordEntry = 'observation';
+    h.page.onShow();
+    h.page.onFormContent({ detail: { value: '仅限原账号的草稿' } });
+    h.changeOwner({ openid: 'oz-owner', studentNumber: '002', bindingVersion: 'v2' });
+    await h.page.onBindingChange({ detail: { retry: false } });
+    assert.equal(h.page.data.showForm, false);
+    await h.page.saveForm();
+    assert.equal(h.calls.enqueue.length, 0);
+    h.page.onHide();
+  }
 });
 
 test('home cards rendered under a previous account or binding cannot open a new record', async () => {

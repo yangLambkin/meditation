@@ -11,7 +11,10 @@
 
 <view class="practice-page">
   <view class="page-heading">
-    <view class="heading-copy"><text class="page-title">系统功课记录</text><text wx:if="{{enabled}}" class="caption">每日按北京时间 02:00 至次日 02:00 统计</text></view>
+    <view class="heading-copy">
+      <text class="page-title">功课记录</text>
+      <text wx:if="{{enabled}}" class="caption">{{view === 'stats' && calendarDayCount ? '累计天数按北京时间自然日统计' : '每日按北京时间 02:00 至次日 02:00 统计'}}</text>
+    </view>
     <navigator wx:if="{{enabled}}" url="/subpackages/custom/pages/practices/practices" class="history-entry">我的自定义功课 ›</navigator>
   </view>
 
@@ -42,13 +45,14 @@
     </view>
 
     <view wx:if="{{view === 'detail'}}">
+      <view wx:if="{{customFeedError && !error}}" class="home-stats-error"><text>{{customFeedError}}</text><button class="inline-button" bindtap="refresh">重试</button></view>
       <view wx:if="{{selectedDate && !loading && !error}}" class="date-filter-row">
         <text class="selected-date">{{selectedDate}}</text>
         <button size="mini" class="inline-button" bindtap="clearDate">查看整月</button>
       </view>
       <view wx:if="{{loading}}" class="empty-state">正在读取功课…</view>
       <template wx:elif="{{error}}" is="read-failure" data="{{failure: feedFailure, scope: 'feed'}}" />
-      <view wx:elif="{{loaded && !records.length}}" class="empty-state"><text class="empty-symbol">○</text><text>这{{selectedDate ? '一天' : '个月'}}还没有已上传的功课</text><text class="caption">每一份练习，都值得记录</text></view>
+      <view wx:elif="{{loaded && !records.length && !customFeedError}}" class="empty-state"><text class="empty-symbol">○</text><text>这{{selectedDate ? '一天' : '个月'}}还没有已上传的功课</text><text class="caption">每一份练习，都值得记录</text></view>
       <text wx:if="{{records.length && !loading && !error}}" class="records-hint">点击记录查看详情，长按可编辑或删除</text>
       <view class="day-group" wx:for="{{groups}}" wx:for-item="group" wx:key="date">
         <view class="day-heading">
@@ -59,23 +63,28 @@
           <template is="practice-record-card" wx:for="{{group.records}}" wx:for-item="record" wx:key="key" data="{{record: record}}" />
         </view>
       </view>
-      <view wx:if="{{records.length}}" class="list-footer"><button wx:if="{{nextCursor}}" class="inline-button" bindtap="loadMore" loading="{{loadingMore}}" disabled="{{loadingMore}}">加载更多</button><text wx:else class="caption">已显示当前筛选下全部记录</text></view>
+      <view wx:if="{{records.length}}" class="list-footer"><button wx:if="{{nextCursor}}" class="inline-button" bindtap="loadMore" loading="{{loadingMore}}" disabled="{{loadingMore}}">加载更多</button><text wx:elif="{{!customFeedError}}" class="caption">已显示当前筛选下全部记录</text></view>
     </view>
 
     <view wx:if="{{view === 'stats'}}">
       <view wx:if="{{summaryLoading}}" class="empty-state">正在读取统计…</view>
       <template wx:elif="{{summaryError}}" is="read-failure" data="{{failure: summaryFailure, scope: 'summary'}}" />
       <block wx:elif="{{summary}}">
+        <view wx:if="{{customSummaryError}}" class="home-stats-error"><text>{{customSummaryError}}</text><button class="inline-button" bindtap="refresh">重试</button></view>
         <view class="stats-card period-summary">
           <view class="period-heading"><text class="card-title">{{periodLabel}}</text><text class="caption">{{typeOptions[typeIndex].name}}</text></view>
-          <view class="headline-stats"><view><text class="stat-number">{{periodRecordCount}}</text><text class="caption">总记录数 · 条</text></view><view><text class="stat-number">{{periodPracticeDays}}</text><text class="caption">功课天数 · 天</text></view></view>
+          <view class="headline-stats">
+            <view><text class="stat-number">{{periodRecordCount}}</text><text class="caption">总记录数 · 条</text></view>
+            <view wx:if="{{cumulativePracticeCount}}"><text class="stat-number">{{cumulativePracticeCount}}</text><text class="caption">有记录的功课 · 项</text></view>
+            <view wx:else><text class="stat-number">{{periodPracticeDays}}</text><text class="caption">功课天数 · 天</text></view>
+          </view>
           <view class="metric-grid">
             <view wx:for="{{periodCards}}" wx:key="type" class="metric">
               <text class="metric-name">{{item.name}}</text>
               <view><text class="metric-value">{{item.value}}</text><text class="metric-unit">{{item.unit}}</text></view>
             </view>
           </view>
-          <text class="stats-note">各项按实际完成量累计，仅统计已上传记录。</text>
+          <text class="stats-note">各项按实际完成量累计，仅统计已上传记录。{{cumulativePracticeCount ? '其中，系统功课共练习 ' + allTimePracticeDays + ' 天。' : ''}}</text>
         </view>
 
         <view wx:if="{{statsPeriod === 'year'}}" class="stats-card year-card">
@@ -127,3 +136,4 @@
 </view>
 
 <include src="../practices/practiceDialogs.wxml" />
+<student-binding-reminder id="binding-reminder" verify="{{feedFailure.requiresBinding || summaryFailure.requiresBinding}}" bind:bindingchange="onBindingChange" />

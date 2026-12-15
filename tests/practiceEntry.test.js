@@ -34,7 +34,7 @@ function harness({ recordsVisible = true, custom } = {}) {
       assertOwner: owner => assert.equal(owner, custom.getOwner()) };
     if (['practiceConfig.js', 'cloudApi.js'].includes(filename)) return {};
     if (modules.has(filename)) return modules.get(filename);
-    assert.ok(['customPracticeApi.js', 'practicePreferences.js', 'practiceEntry.js', 'practiceDay.js', 'dateUtil.js'].includes(filename), `Unexpected shared module: ${name}`);
+    assert.ok(['customPracticeApi.js', 'customPracticeHistory.js', 'practicePreferences.js', 'practiceEntry.js', 'practiceDay.js', 'dateUtil.js'].includes(filename), `Unexpected shared module: ${name}`);
     const module = { exports: {} };
     vm.runInNewContext(fs.readFileSync(path.join(miniprogramPath, 'utils', filename), 'utf8'), {
       module, exports: module.exports, require: loadModule, wx, console
@@ -56,7 +56,7 @@ function harness({ recordsVisible = true, custom } = {}) {
     };
     function pageRequire(name) {
       const base = path.basename(name);
-      if (['practicePreferences.js', 'practiceEntry.js', 'customPracticeApi.js'].includes(base)) return loadModule(base);
+      if (['practicePreferences.js', 'practiceEntry.js', 'customPracticeApi.js', 'customPracticeHistory.js'].includes(base)) return loadModule(base);
       if (base === 'practicePage.js') {
         const filename = path.join(miniprogramPath, 'pages/practices/practicePage.js');
         const module = { exports: {} };

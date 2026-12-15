@@ -69,8 +69,8 @@
         <text class="team-description">{{teamInfo.description || ''}}</text>
       </view>
       <view class="team-stats">
-        <view class="team-stat"><text class="team-stat-value">{{teamMembers.length}}</text><text class="team-stat-label">团队成员</text></view>
-        <view wx:if="{{currentTab === 'records'}}" class="team-stat"><text class="team-stat-value">{{overview ? overview.totalPracticeCount : '—'}}</text><text class="team-stat-label">累计练习</text></view>
+        <view class="team-stat"><text class="team-stat-value">{{teamInfo.memberCount}}</text><text class="team-stat-label">团队成员</text></view>
+        <view wx:if="{{currentTab === 'records'}}" class="team-stat"><text class="team-stat-value">{{overview && report.scope !== 'today' ? overview.totalPracticeCount : '—'}}</text><text class="team-stat-label">累计练习</text></view>
         <view wx:if="{{currentTab === 'records'}}" class="team-stat"><text class="team-stat-value">{{overview ? overview.activityRate + '%' : '—'}}</text><text class="team-stat-label">今日活跃度</text></view>
       </view>
       <view wx:if="{{isCreator || isDeputy}}" class="hero-actions">
@@ -86,7 +86,7 @@
     </view>
 
     <view wx:if="{{currentTab === 'members'}}" class="members-view">
-      <view class="section-heading"><view><text class="section-title">一起练习的伙伴</text><text wx:if="{{isCreator}}" class="section-caption">长按成员可设置副团长、交接团长或移除</text></view><text class="member-total">{{teamMembers.length}} 位成员</text></view>
+      <view class="section-heading"><view><text class="section-title">一起练习的伙伴</text><text wx:if="{{isCreator}}" class="section-caption">长按成员可设置副团长、交接团长或移除</text></view><text class="member-total">{{teamInfo.memberCount}} 位成员</text></view>
       <view class="team-role-note"><text>副团长 {{deputyCount}} / 7 位</text><text>副团长可提醒和邀请成员</text></view>
       <view class="roster-card" wx:for="{{teamMembers}}" wx:key="openid" data-member-openid="{{item.openid}}" data-view="month" bindtap="openMemberRecords" catchlongpress="openMemberActions" hover-class="member-card-pressed" aria-role="button" aria-label="查看{{item.nickname}}的练习记录{{isCreator && !item.isCreator ? '，长按可管理成员' : ''}}">
         <nickname-avatar avatar-class="member-avatar" src="{{item.avatar}}" nickname="{{item.nickname}}" />
@@ -183,6 +183,12 @@
         <text class="page-footnote">{{nextDayLabel}} 02:00 更新为下一个练习日 · 北京时间</text>
       </view>
 
+      <view wx:elif="{{report.scope === 'today'}}" class="state-panel">
+        <view wx:if="{{!historyError}}" class="loading-dot"></view>
+        <text class="state-title">{{historyError ? '暂时无法获取历史统计' : '正在加载历史统计'}}</text>
+        <text wx:if="{{historyError}}" class="state-description">{{historyError}}</text>
+        <button wx:if="{{historyError}}" class="secondary-button" bindtap="loadFullReport">重新加载</button>
+      </view>
       <view wx:else class="history-view">
         <scroll-view wx:if="{{hasMultiplePractices}}" class="history-practice-tabs" scroll-x="{{true}}" enhanced="{{true}}" show-scrollbar="{{false}}"
           scroll-into-view="history-practice-{{historyPracticeType}}" scroll-with-animation="{{true}}" aria-label="切换历史统计功课">
@@ -195,7 +201,7 @@
         </scroll-view>
         <block wx:for="{{practiceReports}}" wx:for-item="practiceReport" wx:key="practiceType">
           <view wx:if="{{historyPracticeType === practiceReport.practiceType}}" class="practice-history-section">
-            <template is="practiceHistory" data="{{...practiceReport, practiceUnit: practiceReport.unit, hasMultiplePractices: hasMultiplePractices}}" />
+            <template is="practiceHistory" data="{{...practiceReport, historyMembers: historyMembers, practiceUnit: practiceReport.unit, hasMultiplePractices: hasMultiplePractices}}" />
           </view>
         </block>
       </view>
@@ -385,3 +391,4 @@
     </view>
   </view>
 </view>
+<student-binding-reminder />

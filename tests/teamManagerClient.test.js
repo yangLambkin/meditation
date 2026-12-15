@@ -9,6 +9,7 @@ const pageSource = fs.readFileSync(path.join(__dirname, '../miniprogram/pages/te
 const quiet = { log() {}, warn() {}, error() {} };
 const team = (id, creator = 'owner') => ({ _id: id, name: id, creator, members: [creator], memberCount: 1, isActive: true });
 const dataIcon = 'https://data.bijing.life/api/public/teams/avatar?key=checked-icon';
+const switchTab = (page, tab) => page.switchTab({ currentTarget: { dataset: { tab } } });
 const created = (id, input = {}, overrides = {}) => {
   const teamId = `bijing_${id}`;
   return { success: true, data: { teamId, team: {
@@ -38,7 +39,7 @@ function harness({ stored = {}, cloud = async () => ({ success: true, data: [] }
     }
   }
   const failedWrites = new Set(failSetKeys);
-  const calls = [], uploads = [], toasts = [], navigations = [], modals = [];
+  const calls = [], uploads = [], toasts = [], navigations = [], modals = [], storageReads = [];
   const gateway = {
     getDataOwner,
     isDataTeam: id => typeof id === 'string' && /^bijing_[1-9]\d*$/.test(id),
@@ -54,7 +55,7 @@ function harness({ stored = {}, cloud = async () => ({ success: true, data: [] }
     }
   };
   const wx = {
-    getStorageSync: key => clone(storage[key]),
+    getStorageSync: key => { storageReads.push(key); return clone(storage[key]); },
     setStorageSync: (key, value) => {
       if (failedWrites.has(key)) throw new Error(`storage unavailable: ${key}`);
       storage[key] = clone(value);
@@ -76,8 +77,14 @@ function harness({ stored = {}, cloud = async () => ({ success: true, data: [] }
     wx, console: quiet, require: name => name.endsWith('/teamGateway.js') ? gateway : name.endsWith('/dateUtil.js') ? require('../miniprogram/utils/dateUtil.js') :
       name.endsWith('/practicePreferences.js') ? require('../miniprogram/utils/practicePreferences.js') : module.exports, Page: page => { definition = page; }
   });
-  const page = { ...definition, data: clone(definition.data), setData(data) { Object.assign(this.data, data); } };
-  return { manager: module.exports, page, storage, calls, uploads, toasts, navigations, modals, failedWrites };
+  const page = { ...definition, data: clone(definition.data), setData(data) {
+    for (const [key, value] of Object.entries(data)) {
+      const index = key.match(/^(allTeams|mergedJoinedTeams)\[(\d+)\]$/);
+      if (index) this.data[index[1]][Number(index[2])] = value;
+      else this.data[key] = value;
+    }
+  } };
+  return { manager: module.exports, page, storage, calls, uploads, toasts, navigations, modals, failedWrites, storageReads };
 }
 
 test('member practice records use the cloud wrapper without modifying personal or team caches', async () => {
@@ -294,6 +301,135 @@ test('newer refresh wins when cloud snapshots finish out of order', async () => 
   assert.equal(app.storage.userTeams_owner[0]._id, 'new');
 });
 
+test('healthy team refresh skips reading stale cache and preserves first-seen order for duplicate ids', async () => {
+  const teams = Array.from({ length: 1000 }, (_, i) => team(`team_${i}`));
+  const duplicates = teams.map(item => ({ ...item, name: 'duplicate' }));
+  const app = harness({ cloud: async () => ({ success: true, data: [...teams, ...duplicates] }) });
+  app.storageReads.length = 0;
+  const result = await app.manager.loadTeamsFromCloud();
+  assert.equal(result.success, true);
+  assert.deepEqual(Array.from(result.data, item => item.name), teams.map(item => item.name));
+  assert.equal(app.storageReads.includes('userTeams_owner'), false);
+});
+
+test('opening My Teams avoids public reads and large rosters, then discovery appends cards in batches', async () => {
+  const members = Array.from({ length: 10000 }, (_, i) => `member_${i}`);
+  const own = { ...team('own'), members, memberCount: members.length };
+  const teams = Array.from({ length: 1003 }, (_, i) => team(`public_${i}`, 'other'));
+  const app = harness({ stored: { userTeams_owner: [own], allTeams_cache: teams },
+    cloud: async request => ({ success: true, data: request.type === 'getUserTeams' ? [own] : { teams } }) });
+  await Promise.all([app.page.onShow(), app.page.onShow()]);
+  assert.deepEqual(app.calls.map(call => call.type), ['getUserTeams']);
+  assert.equal(app.storageReads.includes('allTeams_cache'), false);
+  assert.equal(app.page.data.mergedJoinedTeams[0].memberCount, members.length);
+  assert.ok(Buffer.byteLength(JSON.stringify(app.page.data)) < 4096);
+  assert.equal(app.page.data.isLoading, false);
+  await switchTab(app.page, 'joined');
+  assert.equal(app.page.data.allTeams.length, 20);
+  for (let i = 0; i < 50; i++) app.page.onReachBottom();
+  assert.deepEqual(Array.from(app.page.data.allTeams, item => item._id), teams.map(item => item._id));
+  await switchTab(app.page, 'created');
+  await switchTab(app.page, 'joined');
+  assert.equal(app.page.data.allTeams.length, teams.length);
+  assert.deepEqual(app.calls.map(call => call.type), ['getUserTeams', 'getAllTeams']);
+});
+
+test('My Teams counts all unique teams, shows owned teams first and opens a second-page team after tab switches', async () => {
+  const own = Array.from({ length: 22 }, (_, i) => team(`own_${i}`));
+  const joined = Array.from({ length: 23 }, (_, i) => ({
+    ...team(`other_${i}`, 'other'), members: ['other', 'owner']
+  }));
+  const teams = [...joined, ...own, own[0]];
+  const pending = deferred();
+  const app = harness({ stored: { userTeams_owner: teams },
+    cloud: request => request.type === 'getUserTeams' ? pending.promise
+      : Promise.resolve({ success: true, data: { teams } }) });
+  const personal = app.page.onShow();
+  assert.equal(app.page.data.totalCreatedTeams, own.length);
+  assert.equal(app.page.data.totalJoinedTeams, own.length + joined.length);
+  assert.equal(app.page.data.myTeams, undefined);
+  assert.equal(app.page.data.joinedTeams, undefined);
+  assert.equal(app.page.data.mergedJoinedTeams.length, 20);
+  assert.ok(app.page.data.mergedJoinedTeams.every(card => card.isSelfCreated));
+  app.page.onReachBottom();
+  assert.equal(app.page.data.mergedJoinedTeams.length, 40);
+  await switchTab(app.page, 'joined');
+  assert.equal(app.page.data.allTeams.length, 20);
+  const view = () => app.page.viewTeamDetail({ currentTarget: { dataset: { teamId: 'other_0' } } });
+  view();
+  assert.equal(app.navigations.length, 0);
+  pending.resolve({ success: true, data: teams });
+  await personal;
+  await switchTab(app.page, 'created');
+  assert.equal(app.page.data.mergedJoinedTeams.length, 40);
+  assert.equal(app.page.data.mergedJoinedTeams[22]._id, 'other_0');
+  view();
+  assert.equal(app.navigations[0].url, '/subpackages/team/pages/teamDetails/teamDetails?teamId=other_0');
+  app.page.onReachBottom();
+  app.page.onReachBottom();
+  assert.deepEqual(Array.from(app.page.data.mergedJoinedTeams, card => card._id),
+    [...own, ...joined].map(item => item._id));
+  assert.equal(app.page.data.allTeams.length, 20);
+  assert.equal(app.calls.length, 2);
+});
+
+test('discovery can finish first and picks up role badges as soon as personal teams arrive', async () => {
+  const pending = deferred();
+  const managed = { ...team('managed', 'other'), members: ['other', 'owner'], deputyLeaders: ['owner'] };
+  const app = harness({ cloud: request => request.type === 'getUserTeams' ? pending.promise
+    : Promise.resolve({ success: true, data: { teams: [team('managed', 'other')] } }) });
+  const personal = app.page.onShow();
+  await switchTab(app.page, 'joined');
+  assert.equal(app.page.data.isLoading, false);
+  assert.equal(app.page.data.allTeams[0].isSelfManaged, false);
+  pending.resolve({ success: true, data: [managed] });
+  await personal;
+  assert.equal(app.page.data.allTeams[0].isSelfManaged, true);
+  assert.equal(app.page.data.mergedJoinedTeams[0].isSelfManaged, true);
+});
+
+test('returning to My Teams does not wait for a pending discovery request', async () => {
+  const pending = deferred();
+  const app = harness({ cloud: request => request.type === 'getAllTeams' ? pending.promise
+    : Promise.resolve({ success: true, data: [team('own')] }) });
+  const personal = app.page.onShow();
+  const discovery = switchTab(app.page, 'joined');
+  await switchTab(app.page, 'created');
+  await personal;
+  assert.equal(app.page.data.isLoading, false);
+  assert.equal(app.page.data.totalJoinedTeams, 1);
+  pending.resolve({ success: true, data: { teams: [team('public', 'other')] } });
+  await discovery;
+  assert.equal(app.page.data.allTeams.length, 0);
+  await switchTab(app.page, 'joined');
+  assert.equal(app.page.data.allTeams[0]._id, 'public');
+  assert.equal(app.calls.length, 2);
+});
+
+test('a changed binding invalidates pending discovery and clears the former student’s badges', async () => {
+  const pending = deferred();
+  const oldTeam = team('bijing_1');
+  let oldBinding = true;
+  const app = harness({ stored: { userTeams_owner: [oldTeam], allTeams_cache: [oldTeam] },
+    cloud: async request => {
+      if (oldBinding) {
+        await pending.promise;
+        return { success: true, data: request.type === 'getUserTeams' ? [oldTeam] : { teams: [team('stale')] } };
+      }
+      return { success: true, data: request.type === 'getUserTeams' ? [] : { teams: [oldTeam] } };
+    } });
+  const old = switchTab(app.page, 'joined');
+  assert.equal(app.page.data.allTeams[0].isSelfCreated, true);
+  app.storage.bijingStudentNumber = 'BJ008';
+  oldBinding = false;
+  await app.page.onShow();
+  pending.resolve();
+  await old;
+  assert.equal(app.page.data.totalJoinedTeams, 0);
+  assert.equal(app.page.data.allTeams[0].isSelfCreated, false);
+  assert.equal(app.storage.allTeams_cache[0]._id, oldTeam._id);
+});
+
 test('list refreshes personal and discovered teams independently and retains the failed list cache', async () => {
   const saved = team('own');
   const cachedPublic = team('public', 'other');
@@ -302,7 +438,7 @@ test('list refreshes personal and discovered teams independently and retains the
       cloud: async request => failedType === 'both' || request.type === failedType
         ? { success: false, error: 'unavailable' }
         : { success: true, data: request.type === 'getUserTeams' ? [team('new-own')] : { teams: [team('new-public', 'other')] } } });
-    await app.page.loadTeamData();
+    await switchTab(app.page, 'joined');
     const personalId = failedType === 'getAllTeams' ? 'new-own' : 'own';
     const publicId = failedType === 'getUserTeams' ? 'new-public' : 'public';
     assert.deepEqual(clone(app.page.data.mergedJoinedTeams.map(team => team._id)), [personalId]);
@@ -320,6 +456,7 @@ test('list displays public cache immediately and deduplicates concurrent persona
   const pending = deferred();
   const app = harness({ stored: { allTeams_cache: [team('public', 'other')] },
     cloud: request => pending.promise.then(() => ({ success: true, data: request.type === 'getAllTeams' ? { teams: [] } : [] })) });
+  app.page.data.currentTab = 'joined';
   const first = app.page.onShow(), second = app.page.onShow();
   assert.deepEqual(app.calls.map(call => call.type).sort(), ['getAllTeams', 'getUserTeams']);
   assert.equal(app.page.data.totalJoinedTeams, 0);
@@ -344,7 +481,7 @@ test('personal and public lists preserve only a failed source cache and clear it
     const app = harness({ stored: { userTeams_owner: [legacy, remote], joinedTeams_owner: [legacy, remote], allTeams_cache: [legacy, remote] },
       cloud: async request => ({ success: true, failedSources: partial ? [failedSource] : [], warning: partial ? warning : '',
         data: request.type === 'getAllTeams' ? { teams: partial ? [freshPublic] : [] } : partial ? [freshPersonal] : [] }) });
-    await app.page.loadTeamData();
+    await switchTab(app.page, 'joined');
     const retainedId = failedSource === 'bijing' ? 'bijing_1' : 'team_old';
     assert.deepEqual(app.storage.userTeams_owner.map(item => item._id).sort(), [retainedId, freshPersonal._id].sort());
     assert.deepEqual(app.storage.joinedTeams_owner.map(item => item._id).sort(), [retainedId, freshPersonal._id].sort());
@@ -505,7 +642,7 @@ test('list blocks creation for profile-only login and clears personal state on l
   assert.equal(app.navigations.length, 0);
   assert.equal(app.modals.length, 1);
   await app.page.onShow();
-  assert.equal(app.page.data.myTeams.length, 0);
+  assert.equal(app.page.data.totalCreatedTeams, 0);
   assert.equal(app.page.data.totalJoinedTeams, 0);
   assert.equal(app.page.data.hasUserInfo, false);
 });
@@ -526,7 +663,7 @@ test('late personal and public list responses cannot restore stale teams after a
     if (++reads[request.type] === 1) return request.type === 'getUserTeams' ? oldPersonal.promise : oldPublic.promise;
     return Promise.resolve({ success: true, data: request.type === 'getAllTeams' ? { teams: [] } : [] });
   } });
-  const oldRefresh = app.page.loadTeamData();
+  const oldRefresh = switchTab(app.page, 'joined');
   await app.page.refreshTeamData();
   oldPersonal.resolve({ success: true, data: [team('deleted')] });
   oldPublic.resolve({ success: true, data: { teams: [team('deleted-public', 'other')] } });
@@ -582,7 +719,9 @@ test('team lists preserve explicitly unset rules independently and keep legacy m
   const app = harness({ stored: { userTeams_owner: saved } });
   app.page.renderTeams(saved);
   const expected = [[null, null], ['2026-09-01', null], [null, 45], ['2026-09-18', 20]];
-  for (const list of ['myTeams', 'joinedTeams', 'mergedJoinedTeams', 'allTeams']) {
+  assert.equal(app.page.data.totalJoinedTeams, saved.length);
+  assert.equal(app.page.data.totalCreatedTeams, saved.length);
+  for (const list of ['mergedJoinedTeams', 'allTeams']) {
     assert.deepEqual(clone(app.page.data[list].map(item => [item.practiceStartDate, item.dailyGoalMinutes])), expected, list);
   }
 });

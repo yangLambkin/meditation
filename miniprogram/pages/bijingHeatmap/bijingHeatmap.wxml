@@ -31,3 +31,4 @@
     <text class="heatmap-note">展示必经之路已同步的记录，静坐归属日为北京时间凌晨 2 点至次日凌晨 2 点。</text>
   </block>
 </view>
+<student-binding-reminder />

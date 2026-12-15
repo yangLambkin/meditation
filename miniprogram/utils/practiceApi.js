@@ -14,6 +14,45 @@ function assertOwner(owner) {
   if (!sameOwner(owner, auth.getOwner())) throw error('ACCOUNT_CHANGED', '账号或绑定已变化，请切回原账号后重试');
 }
 function enabled(mirror) { return mirror ? config.sittingMirrorEnabled === true : config.practicesEnabled === true; }
+
+// Keep only the latest complete, unfiltered three-day feed for each binding.
+function homeFeedKey(owner) {
+  if (!enabled() || !owner || !sameOwner(owner, auth.getOwner())) return null;
+  return 'practice_home_feed_v1:' +
+    [owner.openid, owner.studentNumber, owner.bindingVersion].map(encodeURIComponent).join(':');
+}
+function getCachedHomeFeed(owner, practiceDate) {
+  try {
+    const key = homeFeedKey(owner);
+    const stored = key && wx.getStorageSync(key);
+    if (!practiceDate || stored?.date !== practiceDate || !Array.isArray(stored.records)) return null;
+    if (!stored.records.every(row => row && row.id != null && typeof row.type === 'string' &&
+      (row.content == null || typeof row.content === 'string') &&
+      (row.reflection == null || typeof row.reflection === 'string'))) return null;
+    const cards = stored.cards;
+    if (cards && (!Array.isArray(cards) || !cards.every(card => card && typeof card.type === 'string' &&
+        Number.isFinite(card.value) && Number.isFinite(card.records)))) return null;
+    return stored;
+  } catch (_) { return null; }
+}
+function clearHomeFeed(owner) {
+  try {
+    const key = homeFeedKey(owner);
+    if (key) wx.removeStorageSync(key);
+  } catch (_) {}
+}
+function cacheHomeFeed(owner, practiceDate, records, cards) {
+  try {
+    const key = homeFeedKey(owner);
+    if (key && practiceDate && Array.isArray(records)) {
+      wx.setStorageSync(key, { date: practiceDate, records, ...(cards ? { cards } : {}) });
+    }
+  } catch (_) {
+    // A large replacement may exceed the storage limit. Never fall back to deleted rows.
+    clearHomeFeed(owner);
+  }
+}
+
 function queryString(params = {}) {
   const parts = Object.keys(params).filter(key => params[key] !== undefined && params[key] !== null && params[key] !== '')
     .map(key => `${encodeURIComponent(key)}=${encodeURIComponent(params[key])}`);
@@ -68,7 +107,10 @@ async function request(path, { method = 'GET', payload, requestId, owner = auth.
     if (status === 404 && (!body || typeof body !== 'object' || typeof body.success !== 'boolean')) {
       throw error('API_UNAVAILABLE', '功课接口尚未就绪，待部署后自动重试，内容已保留', { status });
     }
-    if (status >= 200 && status < 300 && body && body.success === true && Object.prototype.hasOwnProperty.call(body, 'data')) return body.data;
+    if (status >= 200 && status < 300 && body && body.success === true && Object.prototype.hasOwnProperty.call(body, 'data')) {
+      if (method !== 'GET') clearHomeFeed(owner);
+      return body.data;
+    }
     if (status >= 200 && status < 300 && (!body || body.success !== false)) {
       throw error('INVALID_RESPONSE', '功课请求未收到完整确认，已保留原请求以便重试', { status, retryable: true });
     }
@@ -80,7 +122,7 @@ async function request(path, { method = 'GET', payload, requestId, owner = auth.
 }
 const recordPath = type => `/api/openapi/practices/${encodeURIComponent(type)}/records`;
 module.exports = {
-  request, sameOwner, assertOwner,
+  request, sameOwner, assertOwner, getCachedHomeFeed, cacheHomeFeed, clearHomeFeed,
   feed: params => request('/api/openapi/practices/feed' + queryString(params)),
   summary: params => request('/api/openapi/practices/summary' + queryString(params)),
   list: (type, params) => request(recordPath(type) + queryString(params)),

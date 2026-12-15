@@ -5,6 +5,7 @@ const { PRACTICES } = require('./practicePreferences.js');
 const STORAGE_KEY = 'practice_outbox_v1';
 const listeners = new Set();
 let running = null;
+let confirmationVersion = 0;
 
 function copy(value) { return JSON.parse(JSON.stringify(value)); }
 function failure(code, message) { return Object.assign(new Error(message), { code }); }
@@ -188,6 +189,7 @@ async function run({ manual = false, taskIds, onlyUnattempted = false } = {}) {
   if (!owner) return { success: false, pending: 0, sent: 0, code: 'AUTH_REQUIRED' };
   let sent = 0;
   const confirmedTasks = new Set();
+  const createdIds = {};
   try {
     // 单轮快照：过程中新增的操作由下一次触发发送，避免忙循环。
     const requested = Array.isArray(taskIds) ? new Set(taskIds) : null;
@@ -220,6 +222,7 @@ async function run({ manual = false, taskIds, onlyUnattempted = false } = {}) {
             throw Object.assign(failure('INVALID_RESPONSE', '服务端尚未返回记录标识，请重试确认'), { retryable: true });
           }
           if (!result || !result.sourceSuperseded) {
+            if (task.kind === 'practice' && task.operation === 'create') createdIds[taskId] = recordId;
             confirmedTasks.add(taskId);
             sent = confirmedTasks.size;
           }
@@ -249,10 +252,13 @@ async function run({ manual = false, taskIds, onlyUnattempted = false } = {}) {
       }
     }
     const pending = getPending().length;
-    return { success: pending === 0, pending, sent };
+    return { success: pending === 0, pending, sent, createdIds };
   } finally {
     // 一轮只通知一次已确认的写入；后续任务或本机落盘失败也不吞掉成功回执。
-    if (sent) notify({ type: 'flush', owner, sent });
+    if (sent) {
+      confirmationVersion++;
+      notify({ type: 'flush', owner, sent });
+    }
   }
 }
 function flush(options) {
@@ -262,5 +268,6 @@ function flush(options) {
   return running;
 }
 function subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); }
-module.exports = { enqueuePractice, enqueueSourceIntent, confirmSource, markSourceError, discardSource, discardLocalSourceDeletion,
+module.exports = { getConfirmationVersion: () => confirmationVersion,
+  enqueuePractice, enqueueSourceIntent, confirmSource, markSourceError, discardSource, discardLocalSourceDeletion,
   annotateSource, getPending, flush, cancel, releaseRejected, subscribe, newRequestId: id };

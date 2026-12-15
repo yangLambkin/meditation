@@ -57,3 +57,4 @@
     <text class="font_4 text_9 mt-9">佩戴的勋章将在个人主页展示</text>
   </view>
 </view>
+<student-binding-reminder />

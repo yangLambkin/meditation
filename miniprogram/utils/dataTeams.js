@@ -28,6 +28,8 @@ const isoTime = value => {
 };
 
 function createDataTeams({ auth = authDefault, config = configDefault, wxApi = () => wx } = {}) {
+  // 仅用本次成员详情的原始引用衔接首轮报表，不保存名册或报表。
+  const reportContexts = new WeakMap();
   const wxClient = () => typeof wxApi === 'function' ? wxApi() : wxApi;
   const base = () => {
     if (config.enabled !== true || !/^https:\/\//.test(config.baseUrl || '')) throw new Error('团队接口尚未开放，请稍后重试');
@@ -138,6 +140,18 @@ function createDataTeams({ auth = authDefault, config = configDefault, wxApi = (
     if (!practice) throw new Error('该功课未加入团队，请刷新后重试');
     return practice;
   }
+  function takeReportPractice(actor, data) {
+    const context = reportContexts.get(data.reportContext);
+    if (!context || context.teamId !== data.teamId) throw new Error('团队详情已失效，请刷新后重试');
+    if (!sameOwner(context.owner, actor.owner)) throw Object.assign(new Error('账号或绑定已变化，请重新进入团队'), { code: 'ACCOUNT_CHANGED' });
+    const practice = context.practices.get(data.practiceType);
+    if (!practice) throw new Error('团队功课已变化或已读取，请刷新后重试');
+    context.practices.delete(data.practiceType);
+    if (!context.practices.size) reportContexts.delete(data.reportContext);
+    // request 仍会核对报表的 actorMemberId，成员资格由报表接口实时校验。
+    actor.memberId = context.memberId;
+    return practice;
+  }
   function confirmSelected(value, practice, explicit) {
     if (value.practiceType !== undefined && value.practiceType !== practice.practiceType ||
         explicit && value.practiceType !== practice.practiceType) throw new Error('团队服务未确认所选功课，请刷新后重试');
@@ -236,8 +250,15 @@ function createDataTeams({ auth = authDefault, config = configDefault, wxApi = (
         if (!preview.team || preview.team.id !== id) throw new Error('邀请与团队不匹配');
         if (!preview.isMember) return { success: true, data: { ...normalize(preview.team, actor), members: [], isMember: false } };
       }
-      try { return { success: true, data: (await detail(actor, id)).team }; }
-      catch (error) {
+      try {
+        const { team } = await detail(actor, id);
+        if (team._id === data.teamId && team.members.some(member => member.openid === actor.openid)) {
+          const practices = new Map(team.practices.map(({ practiceType, unit }) =>
+            [practiceType, { practiceType, unit, teamVersion: team.version }]));
+          reportContexts.set(team, { teamId: team._id, owner: actor.owner, memberId: actor.memberId, practices });
+        }
+        return { success: true, data: team };
+      } catch (error) {
         if (error.status !== 403) throw error;
         const team = (await list('public', openid)).find(item => item._id === data.teamId);
         if (!team) throw new Error('团队不存在或已解散');
@@ -257,6 +278,23 @@ function createDataTeams({ auth = authDefault, config = configDefault, wxApi = (
       await request(actor, type === 'deleteTeam' ? 'DELETE' : 'POST', path + (type === 'leaveTeam' ? '/actions' : ''),
         type === 'leaveTeam' ? { action: 'leave' } : undefined);
       return { success: true, data: { teamId: data.teamId } };
+    }
+    if (type === 'getTeamPracticeReport' || type === 'getTeamMembersCheckinData') {
+      const initial = type === 'getTeamPracticeReport' && data.reportContext !== undefined;
+      const practice = initial ? takeReportPractice(actor, data) : selectedPractice((await detail(actor, id)).team, data.practiceType);
+      const report = await request(actor, 'GET', path + '/report', undefined, { month: data.month, practiceType: data.practiceType });
+      confirmSelected(report, practice, !!data.practiceType);
+      if (initial && (report.teamId !== undefined && report.teamId !== id ||
+          practice.teamVersion !== undefined && report.teamVersion !== undefined && report.teamVersion !== practice.teamVersion)) {
+        throw new Error('团队信息已更新，请刷新后重试');
+      }
+      const members = report.members.map(member => ({ ...profile(member, actor), ...member,
+        openid: memberKey(member.memberId, actor), todayMinutes: member.todayValue, totalMinutes: member.totalValue, cumulativeMinutes: member.cumulativeValue }));
+      if (type === 'getTeamMembersCheckinData') throw new Error('请使用团队功课报表查看打卡数据');
+      return { success: true, data: { ...report, teamId: data.teamId,
+        creator: members.find(member => member.role === 'creator')?.openid,
+        deputyLeaders: members.filter(member => member.role === 'deputy').map(member => member.openid),
+        practiceType: practice.practiceType, unit: practice.unit, settings: settings(report.settings), members } };
     }
     const current = await detail(actor, id);
     if (type === 'checkTeamMember') return { success: true, isMember: true };
@@ -301,18 +339,6 @@ function createDataTeams({ auth = authDefault, config = configDefault, wxApi = (
       return { success: true, data: { actionId: data.inviteId } };
     }
     if (type === 'recordInviteRelation') return { success: true, data: { relationId: data.teamId } };
-    if (type === 'getTeamPracticeReport' || type === 'getTeamMembersCheckinData') {
-      const practice = selectedPractice(current.team, data.practiceType);
-      const report = await request(actor, 'GET', path + '/report', undefined, { month: data.month, practiceType: data.practiceType });
-      confirmSelected(report, practice, !!data.practiceType);
-      const members = report.members.map(member => ({ ...profile(member, actor), ...member,
-        openid: memberKey(member.memberId, actor), todayMinutes: member.todayValue, totalMinutes: member.totalValue, cumulativeMinutes: member.cumulativeValue }));
-      if (type === 'getTeamMembersCheckinData') throw new Error('请使用团队功课报表查看打卡数据');
-      return { success: true, data: { ...report, teamId: data.teamId,
-        creator: members.find(member => member.role === 'creator')?.openid,
-        deputyLeaders: members.filter(member => member.role === 'deputy').map(member => member.openid),
-        practiceType: practice.practiceType, unit: practice.unit, settings: settings(report.settings), members } };
-    }
     if (type === 'getTeamHistoryDetails') {
       const practice = selectedPractice(current.team, data.practiceType);
       const history = await request(actor, 'GET', path + '/history', undefined, {

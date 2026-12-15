@@ -12,7 +12,7 @@ function bindingRejected(error) {
 // Both pages discard another binding’s data and ignore reads from an earlier view.
 function customPage(page) {
   const initialData = { bound: false, loading: false, busy: false, readError: '', writeError: '',
-    pendingAction: '', pendingReadFailed: false, editing: false, recordContext: null, ...page.data };
+    pendingAction: '', pendingReadFailed: false, editing: false, managing: false, recordContext: null, ...page.data };
   return {
     ...page,
     data: { ...initialData },
@@ -69,6 +69,11 @@ function customPage(page) {
     },
     canWrite() {
       return !!this.currentOwner() && this.data.bound && !this.data.busy && !this.data.pendingAction && !this.data.pendingReadFailed;
+    },
+    toggleManagement() {
+      if (this.currentOwner() && this.data.bound && !this.data.busy) {
+        this.setData({ managing: !this.data.managing });
+      }
     },
     openRecordForm(practice, entry = null, date = '') {
       if (!this.canWrite() || this.data.editing || this.data.detail || this.data.recordContext || !practice ||

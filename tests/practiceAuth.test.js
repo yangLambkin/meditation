@@ -118,6 +118,22 @@ function bindingHarness(options = {}) {
   };
 }
 
+test('offline reminder accepts explicit unbound data only for the current account with no conflicting binding', () => {
+  const h = bindingHarness();
+  const unbound = { bijingBound: false, bijingStudentNumber: '' };
+  h.values.userInfo = { nickName: '同学' };
+  delete h.values[`bijingStatus_${h.account}`];
+  assert.equal(h.auth.hasCachedUnboundBinding(h.account), false);
+  h.values.userInfo = { ...unbound, _openid: 'another-account' };
+  h.values[`bijingStatus_${h.account}`] = { account: h.account, binding: unbound };
+  assert.equal(h.auth.hasCachedUnboundBinding(h.account), false);
+  h.values.userInfo._openid = h.account;
+  assert.equal(h.auth.hasCachedUnboundBinding(h.account), true);
+  assert.equal(h.auth.hasCachedUnboundBinding('another-account'), false);
+  h.values.userInfo.bijingBound = true;
+  assert.equal(h.auth.hasCachedUnboundBinding(h.account), false);
+});
+
 for (const reopen of [false, true]) {
 test(`a confirmed binding pauses the old owner when both persistent cache writes fail${reopen ? ' and recovers on a recreated page' : ''}`, async () => {
   const h = bindingHarness(), previousOwner = h.auth.getOwner();

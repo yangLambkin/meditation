@@ -11,7 +11,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 function failure(code, message) { return Object.assign(new Error(message), { code }); }
-function createPage({ feed, summary, customList, flush, enabled = true, enqueue, hiddenTypes, initialStorage = {}, queueFactory,
+function createPage({ feed, summary, customList, customRequest, flush, enabled = true, enqueue, hiddenTypes, initialStorage = {}, queueFactory,
   sittingSource, resolveSitting, readReflection, updateCheckin, deleteCheckin, checkText, mirrorResume,
   screen = 'history', loadOptions = {}, shareMenuAvailable = true, now: initialNow = '2026-10-31T12:30:37+08:00' } = {}) {
   let now = Date.parse(initialNow);
@@ -70,6 +70,7 @@ function createPage({ feed, summary, customList, flush, enabled = true, enqueue,
   const modules = { 'practiceQueue.js': queue,
     'cloudApi.js': { async callCloudFunction(name, data) {
       assert.equal(name, 'bijingSync');
+      if (data.action !== 'list' && customRequest) return { result: { success: true, data: await customRequest(data) } };
       assert.equal(data.action, 'list');
       const status = data.query.status;
       calls.customList.push({ owner: plain(owner), status });
@@ -111,7 +112,7 @@ function createPage({ feed, summary, customList, flush, enabled = true, enqueue,
     'practiceConfig.js': { practicesEnabled: enabled } };
   function loadUtil(name) {
     if (modules[name]) return modules[name];
-    assert.ok(['practiceDay.js', 'dateUtil.js', 'practiceApi.js', 'customPracticeApi.js', 'practiceEntry.js'].includes(name), name);
+    assert.ok(['practiceDay.js', 'dateUtil.js', 'practiceApi.js', 'customPracticeApi.js', 'customPracticeHistory.js', 'practiceEntry.js'].includes(name), name);
     const util = { exports: {} };
     const utilPath = path.join(__dirname, '../../miniprogram/utils', name);
     vm.runInNewContext(fs.readFileSync(utilPath, 'utf8'), {
@@ -125,6 +126,7 @@ function createPage({ feed, summary, customList, flush, enabled = true, enqueue,
   loadUtil('practiceDay.js');
   Object.assign(loadUtil('practiceApi.js'), api);
   const customApi = loadUtil('customPracticeApi.js');
+  loadUtil('customPracticeHistory.js');
   loadUtil('practiceEntry.js');
   if (queueFactory) {
     queue = queueFactory({ wx, api, auth: modules['practiceAuth.js'], config: modules['practiceConfig.js'], Clock });

@@ -320,3 +320,62 @@ test('a selected homework rejects an old/default response instead of relabeling 
     await assert.rejects(h.run(type, { teamId: 'bijing_12', practiceType: 'kindness', memberOpenid: 'bijing_member_8' }), /未确认所选功课/);
   }
 });
+
+test('opening a 500-member team reads one roster and seven fresh reports, without sending the context', async () => {
+  const types = ['instant', 'kindness', 'walking', 'sitting', 'learning', 'clapping', 'observation'];
+  const practices = types.map(practiceType => ({ ...rules, practiceType }));
+  const members = Array.from({ length: 500 }, (_, index) => ({ memberId: 7 + index, nickname: '同学' + index,
+    role: index === 0 ? 'creator' : 'member', todayValue: 1, totalValue: 10, cumulativeValue: 11 }));
+  const h = harness({ handler: (path, input) => path === '/12' ? { team: makeTeam({ practices, memberCount: 500 }), members }
+    : { teamId: 12, teamVersion: 4, practiceType: input.params.practiceType, settings: rules, members } });
+  const teamId = 'bijing_12';
+  const { data: reportContext } = await h.run('getTeamInfo', { teamId });
+  const reports = await Promise.all(types.map(practiceType => h.run('getTeamPracticeReport', { teamId, practiceType, reportContext })));
+  assert.deepEqual(h.calls.map(call => call.apiPath), ['/12', ...types.map(() => '/12/report')]);
+  assert.deepEqual(h.calls.slice(1).map(call => call.params), types.map(practiceType => ({ practiceType })));
+  assert.ok(h.calls.every(call => call.data === undefined && call.header['X-Expected-Student-Number'] === 'BJ007'));
+  assert.deepEqual(reports.map(result => result.data.unit), ['次', '件', '分钟', '分钟', '分钟', '分钟', '条']);
+  assert.ok(reports.every(({ data }) => data.members.length === 500 && data.creator === 'wx-owner'));
+  await assert.rejects(h.run('getTeamPracticeReport', { teamId, practiceType: 'instant', reportContext }), /失效/);
+  assert.equal(h.calls.length, 8);
+  await h.run('getTeamPracticeReport', { teamId, practiceType: 'instant' });
+  assert.deepEqual(h.calls.slice(8).map(call => call.apiPath), ['/12', '/12/report']);
+});
+
+test('only the original member response can identify the team, binding and practices for the first reports', async () => {
+  const h = harness();
+  const teamId = 'bijing_12';
+  const { data: reportContext } = await h.run('getTeamInfo', { teamId });
+  const params = { teamId, reportContext, practiceType: 'instant' };
+  await assert.rejects(h.run('getTeamPracticeReport', { ...params, reportContext: structuredClone(reportContext) }), /失效/);
+  reportContext._id = 'bijing_13';
+  reportContext.practices.push({ practiceType: 'walking', unit: '分钟' });
+  await assert.rejects(h.run('getTeamPracticeReport', { ...params, teamId: 'bijing_13' }), /失效/);
+  await assert.rejects(h.run('getTeamPracticeReport', { ...params, practiceType: 'walking' }), /功课/);
+  for (const change of [{ bindingVersion: 'v2' }, { studentNumber: 'BJ008' }, { openid: 'wx-other' }]) {
+    const owner = { openid: 'wx-owner', studentNumber: 'BJ007', bindingVersion: 'v1', ...change };
+    h.setOwner(owner);
+    await assert.rejects(h.adapter.run('getTeamPracticeReport', params, owner.openid), { code: 'ACCOUNT_CHANGED' });
+  }
+  assert.equal(h.calls.length, 1);
+  const guest = harness({ handler: () => ({ team: makeTeam({ myRole: null }), isMember: false }) });
+  const preview = await guest.run('getTeamInfo', { teamId, inviteId: token });
+  await assert.rejects(guest.run('getTeamPracticeReport', { ...params, reportContext: preview.data }), /失效/);
+  assert.equal(guest.calls.length, 1);
+});
+
+test('initial reports still reject server denial and changes to the actor, team, version or practice', async () => {
+  for (const [change, message] of [[null, /无权/], [{ actorMemberId: 8 }, /身份已变化/],
+    [{ teamId: 13 }, /团队信息已更新/], [{ teamVersion: 5 }, /团队信息已更新/], [{ practiceType: 'walking' }, /未确认所选功课/]]) {
+    const h = harness({ response(path) {
+      if (path === '/12') return { statusCode: 200, data: { success: true, data: { actorMemberId: 7, team: makeTeam(), members: roster } } };
+      if (!change) return { statusCode: 403, data: { success: false, message: '无权读取团队报表' } };
+      return { statusCode: 200, data: { success: true, data: { actorMemberId: 7, teamId: 12, teamVersion: 4,
+        practiceType: 'instant', settings: rules, members: roster, ...change } } };
+    } });
+    const teamId = 'bijing_12';
+    const { data: reportContext } = await h.run('getTeamInfo', { teamId });
+    await assert.rejects(h.run('getTeamPracticeReport', { teamId, practiceType: 'instant', reportContext }), message);
+    assert.deepEqual(h.calls.map(call => call.apiPath), ['/12', '/12/report']);
+  }
+});
