@@ -1,24 +1,47 @@
+@import "../../styles/practiceForm.wxss";
+
 page { background: #f8fafc; color: #354152; }
-.settings-page { padding: 36rpx 32rpx; padding-bottom: calc(48rpx + env(safe-area-inset-bottom)); }
-.settings-title { display: block; font-size: 34rpx; font-weight: 600; line-height: 1.5; }
-.settings-subtitle { display: block; margin-top: 12rpx; color: #99a1ae; font-size: 24rpx; line-height: 1.6; }
-.settings-card { margin-top: 32rpx; padding: 0 28rpx; border: 1rpx solid #edf0f3; border-radius: 24rpx; background: #fff; }
-.settings-card-heading { display: flex; align-items: center; justify-content: space-between; min-height: 80rpx; color: #8c949e; font-size: 24rpx; }
-.settings-count { color: #a68a57; }
-.entry-row { display: flex; align-items: center; justify-content: space-between; gap: 24rpx; min-height: 104rpx; border-top: 1rpx solid #f0f2f5; }
-.entry-name { flex: 1; min-width: 0; font-size: 28rpx; line-height: 1.5; }
-.custom-settings-entry { display: flex; align-items: center; gap: 24rpx; padding-top: 24rpx; padding-bottom: 24rpx; }
-.entry-chevron { flex-shrink: 0; width: 28rpx; height: 28rpx; }
-.visibility-row { border-top: none; padding: 24rpx 0; }
-.entry-copy { flex: 1; min-width: 0; }
-.entry-copy .entry-name { display: block; }
-.entry-description { display: block; margin-top: 8rpx; color: #99a1ae; font-size: 23rpx; line-height: 1.6; }
-.settings-hint, .settings-footnote, .settings-empty-hint { display: block; color: #99a1ae; font-size: 23rpx; line-height: 1.7; }
-.settings-hint { margin: 26rpx 8rpx 0; }
-.settings-empty-hint { margin: 16rpx 8rpx 0; color: #a68a57; }
-.settings-footnote { margin-top: 20rpx; text-align: center; font-size: 22rpx; }
-.settings-error { margin-top: 24rpx; padding: 22rpx 24rpx; border-radius: 16rpx; background: #f7f1e7; color: #9c8050; font-size: 25rpx; line-height: 1.6; }
-.restore-button { width: 100%; margin: 32rpx 0 0; padding: 0 24rpx; border-radius: 16rpx; color: #a68a57; background: #f5f1e8; font-size: 28rpx; line-height: 80rpx; }
-.restore-disabled { color: #b8b3a8; background: #f0efec; }
-.retry-button { display: block; margin: 16rpx 0 0; padding: 0 24rpx; border-radius: 12rpx; color: #9c8050; background: #fff; font-size: 25rpx; line-height: 60rpx; }
-.restore-button::after, .retry-button::after { border: none; }
+button::after { border: none; }
+.settings-page { padding: 28rpx 32rpx calc(48rpx + env(safe-area-inset-bottom)); }
+.settings-card { padding: 0 28rpx; border: 1rpx solid #edf0f3; border-radius: 24rpx; background: #fff; }
+.entry-row, .section-heading, .empty-row, .notice, .row-actions { display: flex; align-items: center; }
+.entry-row { gap: 24rpx; min-height: 100rpx; padding: 18rpx 0; }
+.entry-copy, .entry-name { flex: 1; min-width: 0; }
+.entry-name { display: block; font-size: 29rpx; line-height: 1.5; overflow-wrap: anywhere; }
+.entry-unit, .settings-count, .entry-description, .settings-hint, .settings-footnote, .empty-row { color: #7a8493; font-size: 24rpx; line-height: 1.6; }
+.entry-unit { max-width: 35%; overflow-wrap: anywhere; }
+.entry-row switch { flex: none; transform: scale(.86); transform-origin: right center; }
+.visibility-row { padding: 24rpx 0; }
+.visibility-row .entry-name { font-weight: 600; }
+.entry-description { display: block; margin-top: 6rpx; }
+.section-heading { flex-wrap: wrap; min-height: 84rpx; margin: 20rpx 4rpx 8rpx; gap: 0 16rpx; }
+.section-title { font-size: 31rpx; font-weight: 600; line-height: 1.5; }
+.section-heading .settings-count, .section-heading .section-title:last-child { margin-right: auto; }
+.section-heading .section-title + button { margin-left: auto; }
+button.link, button.create-button { flex: none; width: auto; margin: 0; font-size: 26rpx; font-weight: 500; }
+button.link { padding: 0 12rpx; color: #8b6e3b; background: transparent; line-height: 76rpx; }
+button.link[disabled] { background: transparent; color: #a7afbb; }
+button.create-button { display: flex; align-items: center; gap: 10rpx; padding: 0 24rpx; border-radius: 16rpx; line-height: 68rpx; color: #fff; background: #b29764; }
+button.create-button[disabled] { background: #cbbda3; color: #fff; }
+.add-icon { position: relative; width: 22rpx; height: 22rpx; }
+.add-icon::before, .add-icon::after { content: ''; position: absolute; left: 0; top: 50%; width: 100%; height: 3rpx; border-radius: 2rpx; background: currentColor; transform: translateY(-50%); }
+.add-icon::after { transform: translateY(-50%) rotate(90deg); }
+.practice-row + .practice-row { border-top: 1rpx solid #edf0f3; }
+.archive-tag { padding: 4rpx 14rpx; border-radius: 10rpx; color: #7a8493; background: #f3f4f6; font-size: 23rpx; }
+.row-actions { justify-content: flex-end; gap: 16rpx; margin: -12rpx 0 8rpx; }
+.row-actions button.link { padding: 0 20rpx; }
+.empty-row, .notice { justify-content: space-between; gap: 16rpx; padding: 22rpx 28rpx; }
+.empty-row text, .notice text { flex: 1; min-width: 0; }
+.empty-row button.link, .notice button.link { line-height: 60rpx; }
+.notice { margin-bottom: 16rpx; border-radius: 16rpx; background: #fff7e9; color: #8b642f; font-size: 25rpx; line-height: 1.6; overflow-wrap: anywhere; }
+.settings-card + .notice { margin-top: 16rpx; }
+.settings-hint, .settings-footnote { display: block; margin: 24rpx 8rpx 0; }
+.settings-footnote { color: #99a1ae; text-align: center; font-size: 22rpx; }
+
+.editor-title { display: block; margin: 4rpx 4rpx 24rpx; }
+.definition-form { padding: 28rpx; }
+.definition-form .field:first-child { margin-top: 0; }
+.mode-choices { display: flex; gap: 12rpx; }
+button.mode-choice { flex: 1; width: auto; margin: 0; padding: 0 16rpx; border: 1rpx solid #edf0f3; border-radius: 16rpx; background: #fff; color: #7a8493; font-size: 26rpx; line-height: 72rpx; }
+button.mode-choice.selected { border-color: #d9cdb6; background: #f5f1e8; color: #9c8050; font-weight: 600; }
+.form-actions { display: flex; gap: 20rpx; margin-top: 28rpx; }

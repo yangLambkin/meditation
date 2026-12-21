@@ -261,15 +261,12 @@ button.practice-picker-option-hover {
 }
 
 .practice-picker-footer {
-  display: flex;
-  gap: 14rpx;
   flex: none;
   padding: 24rpx 0 20rpx;
 }
 
 button.practice-picker-settings {
   display: flex;
-  flex: 1;
   align-items: center;
   justify-content: center;
   gap: 14rpx;

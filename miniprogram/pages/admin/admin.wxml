@@ -211,7 +211,7 @@
     <view wx:if="{{authorized && tab === 'wisdom'}}">
       <view class="card">
         <view class="row spread"><text class="card-title">金句管理</text><view class="text-button" bindtap="refreshTab">刷新</view></view>
-        <text class="description">维护首页与静心卡使用的每日金句，输入关键词可查询正文。</text>
+        <text class="description">维护「静坐」页与静心卡使用的每日金句，输入关键词可查询正文。</text>
         <text class="field-label">查询金句</text>
         <input class="query-input" value="{{wisdomKeyword}}" maxlength="100" placeholder="请输入正文关键词，留空查询全部" confirm-type="search" disabled="{{wisdomSaveBusy || wisdomDeleteBusy}}" bindinput="onWisdomKeywordInput" bindconfirm="searchWisdom" />
         <view class="wisdom-actions">
@@ -254,7 +254,7 @@
       </view>
       <view wx:if="{{wisdomLoading}}" class="small-empty">正在读取金句…</view>
       <button wx:if="{{wisdomCursor}}" class="secondary-button" loading="{{wisdomLoading}}" disabled="{{wisdomLoading || wisdomSaveBusy || wisdomDeleteBusy}}" bindtap="loadMoreWisdom">加载更多金句</button>
-      <text class="footer-note">首页与静心卡按设备每天抽取并缓存金句，已显示的内容会在次日北京时间凌晨 2 点刷新。</text>
+      <text class="footer-note">「静坐」页与静心卡按设备每天抽取并缓存金句，已显示的内容会在次日北京时间凌晨 2 点刷新。</text>
     </view>
 
     <view wx:if="{{authorized && tab === 'team'}}">

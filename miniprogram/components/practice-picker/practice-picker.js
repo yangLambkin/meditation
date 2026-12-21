@@ -71,10 +71,6 @@ Component({
       if (this.properties.visible) this.triggerEvent('close', {})
     },
 
-    onCustom() {
-      if (this.properties.visible && this.properties.entry) this.triggerEvent('custom', {})
-    },
-
     onSettings() {
       if (this.properties.visible) this.triggerEvent('settings', {})
     }

@@ -1,7 +1,7 @@
 const api = require('../../utils/customPracticeApi.js');
 const { getCalendarDate, isDateLabel } = require('../../utils/dateUtil.js');
 
-const otherPending = '还有其他待确认操作，请到「我的自定义功课」重试。';
+const otherPending = '还有其他待确认操作，请到「我的功课」重试。';
 const changedPending = '待确认操作已更新，请关闭弹窗后重新打开。';
 const bindingErrors = ['BINDING_INVALID', 'AUTH_REQUIRED', 'ACCOUNT_CHANGED', 'IDENTITY_MISMATCH'];
 

@@ -22,7 +22,7 @@
 | 资料与勋章 | `pages/me/`、`pages/profile/`、`pages/badge/`、`utils/profileCache.js`、`utils/badgeManager.js` |
 | 补录、反馈、管理 | `pages/backfill/`、`pages/feedback/`、`pages/admin/` |
 
-以上路径均相对于 `miniprogram/`。底部四个入口是首页、记录、团队、我；计时通过页面入口打开。
+以上路径均相对于 `miniprogram/`。底部导航依次为静坐、计时、记录、团队、我。「记录」可隐藏。在「我 → 设置」中可选择默认打开「静坐」或「记录」。
 
 ## 数据与调用约定
 

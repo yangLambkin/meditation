@@ -1,5 +1,9 @@
 {
-  "navigationBarTitleText": "记录设置",
+  "navigationBarTitleText": "我的功课",
   "navigationBarBackgroundColor": "#F6F6F6",
-  "backgroundColor": "#f8fafc"
+  "backgroundColor": "#f8fafc",
+  "enablePullDownRefresh": true,
+  "usingComponents": {
+    "custom-record-form": "/components/custom-record-form/custom-record-form"
+  }
 }

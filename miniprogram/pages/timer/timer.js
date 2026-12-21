@@ -1,5 +1,6 @@
 // pages/timer/timer.js
 const { createScreenBrightnessController } = require('../../modules/timer-v307/screenBrightness');
+const timerCues = require('../../utils/timerCues.js');
 const checkinManager = require('../../utils/checkin');
 const contentSec = require('../../utils/contentSec');
 const dailyCardImage = require('../../utils/dailyCardImage');
@@ -600,6 +601,7 @@ Page({
 
     // 暂停背景音乐
     this.safeTimerEffect('pause_guide', () => this.pauseBackgroundMusic());
+    this.stopVibration();
     if (this.startSoundTimer !== null) {
       clearTimeout(this.startSoundTimer);
       this.startSoundTimer = null;
@@ -638,7 +640,7 @@ Page({
     this.safeTimerEffect('stop_guide', () => this.stopBackgroundMusic());
     this.safeTimerEffect('stop_cue', () => this.stopSessionSound());
 
-    // 运行中或暂停后结束，均播放收坐音频。
+    // 运行中或暂停后结束，均触发下坐提醒。
     if (wasActive && playEndSound) {
       this.safeTimerEffect('end_cue', () => this.playSessionSound('end'));
     }
@@ -1037,13 +1039,29 @@ Page({
   playSessionSound(type) {
     if (this.isUnloaded) return;
     this.stopSessionSound();
+    const cue = timerCues.getTimerCue(type);
+    if (cue.id === 'vibrate') {
+      // 第一次震动时即衔接引导，后续震动不影响计时或音频。
+      this.cancelVibration = timerCues.vibrate(success => {
+        this.cancelVibration = null;
+        if (!success && !this.isUnloaded) wx.showToast({ title: '当前设备无法震动', icon: 'none' });
+      });
+      this.handleSessionSoundEnded(type);
+      return;
+    }
     if (!this.audioPlayer) this.createAudioPlayer();
     this.currentSessionSound = type;
-    this.audioPlayer.src = type === 'start' ? '/modules/timer/audio/起坐.mp3' : '/modules/timer/audio/收坐.mp3';
+    this.audioPlayer.src = cue.src;
     this.audioPlayer.play();
   },
 
+  stopVibration() {
+    if (this.cancelVibration) this.cancelVibration();
+    this.cancelVibration = null;
+  },
+
   stopSessionSound() {
+    this.stopVibration();
     if (this.startSoundTimer !== null) {
       clearTimeout(this.startSoundTimer);
       this.startSoundTimer = null;
@@ -1053,11 +1071,10 @@ Page({
     if (this.audioPlayer) this.audioPlayer.stop();
   },
 
-  handleSessionSoundEnded() {
-    const wasStartSound = this.currentSessionSound === 'start';
+  handleSessionSoundEnded(type = this.currentSessionSound) {
     this.currentSessionSound = null;
-    // 起坐播完后才接着播放引导，避免两段音频同时播放。
-    if (wasStartSound && this.data.isRunning && !this.isUnloaded) {
+    // 是否衔接引导取决于提醒时机，与用户选了哪段铃声无关。
+    if (type === 'start' && this.data.isRunning && !this.isUnloaded) {
       this.safeTimerEffect('start_guide', () => this.playBackgroundMusic());
     }
   },

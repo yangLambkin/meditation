@@ -8,6 +8,9 @@ const pagePath = path.join(__dirname, '../miniprogram/pages/timer/timer.js');
 const contentSecPath = path.join(__dirname, '../miniprogram/utils/contentSec.js');
 const START_AUDIO = '/modules/timer/audio/起坐.mp3';
 const END_AUDIO = '/modules/timer/audio/收坐.mp3';
+const CHIME_AUDIO = '/modules/timer/audio/引磬声.mp3';
+const GUEST_CUES = 'timer_cues_v1:guest';
+const VIBRATION_SETTINGS = { [GUEST_CUES]: { start: 'vibrate', end: 'vibrate' } };
 const GUIDE_AUDIO = 'https://example.test/meditation-guide.mp3';
 
 function createPage({
@@ -16,7 +19,9 @@ function createPage({
   contentSecRequest = () => new Promise(() => {}), navigateTo, failWrite = () => false
 } = {}) {
   let definition;
-  let now = Date.parse('2026-09-18T08:00:00+08:00');
+  const epoch = Date.parse('2026-09-18T08:00:00+08:00');
+  let now = epoch;
+  const vibrations = [];
   let nextTimerId = 0;
   const timers = new Map();
   const players = [];
@@ -89,6 +94,7 @@ function createPage({
 
   const wx = {
     createInnerAudioContext: createAudioPlayer,
+    vibrateLong: () => vibrations.push(now - epoch),
     getStorageSync: key => storage.get(key),
     setStorageSync: (key, value) => {
       if (failWrite(key, value)) throw new Error('storage unavailable');
@@ -121,14 +127,17 @@ function createPage({
     static now() { return now; }
   }
 
+  const clock = {
+    Date: ClockDate,
+    setTimeout: (callback, delay) => addTimer(callback, delay),
+    clearTimeout: id => timers.delete(id)
+  };
+
   let contentSec = { checkText };
   if (networkType !== undefined) {
     const module = { exports: {} };
     vm.runInNewContext(fs.readFileSync(contentSecPath, 'utf8'), {
-      wx, module, Date: ClockDate,
-      console: { log() {}, warn() {}, error() {} },
-      setTimeout: (callback, delay) => addTimer(callback, delay),
-      clearTimeout: id => timers.delete(id)
+      wx, module, ...clock, console: { log() {}, warn() {}, error() {} }
     }, { filename: contentSecPath });
     contentSec = module.exports;
   }
@@ -156,18 +165,26 @@ function createPage({
     recordCheckin: (...args) => checkin.recordCheckin(...args) });
   const application = { getCountdownSession: () => countdown };
 
+  function loadUtility(request, parent = pagePath) {
+    const filename = require.resolve(path.resolve(path.dirname(parent), request));
+    const module = { exports: {} };
+    vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
+      wx, module, ...clock, require: name => loadUtility(name, filename)
+    }, { filename });
+    return module.exports;
+  }
+
   vm.runInNewContext(fs.readFileSync(pagePath, 'utf8'), {
     wx,
     getApp: () => application,
-    Date: ClockDate,
+    ...clock,
     console: { log() {}, warn() {}, error() {} },
-    setTimeout: (callback, delay) => addTimer(callback, delay),
-    clearTimeout: id => timers.delete(id),
     setInterval: (callback, delay) => addTimer(callback, delay, true),
     clearInterval: id => timers.delete(id),
     require(request) {
       if (request === '../../utils/checkin') return checkin;
       if (request === '../../utils/contentSec') return contentSec;
+      if (request === '../../utils/timerCues.js') return loadUtility(request);
       if (request === '../../utils/dailyCardImage') return {
         prepareNextImage() { imagePrefetches.push(true); }
       };
@@ -209,7 +226,7 @@ function createPage({
     page, players, audioCalls, navigations, modals, toasts, records, uploads, storage, advance, imagePrefetches,
     jump: milliseconds => { now += milliseconds; },
     plays: () => audioCalls.filter(call => call.action === 'play').map(call => call.src),
-    countdown, timers,
+    countdown, timers, wx, vibrations,
     recreatePage() {
       page = { ...definition, data: structuredClone(definition.data),
         setData(values) { Object.assign(this.data, values); } };
@@ -240,6 +257,129 @@ test('timing starts immediately but 起坐 waits until exactly five seconds in e
     assert.equal(players[0].obeyMuteSwitch, false);
     players[0].emitEnded();
     assert.deepEqual(plays(), [START_AUDIO]);
+  }
+});
+
+test('either original bell can be used at either stage, with the guide following only the opening cue', () => {
+  const h = createPage({ withGuide: true, initialStorage: { [GUEST_CUES]: { start: 'end', end: 'start' } } });
+  h.page.startTimer();
+  h.advance(5000);
+  assert.deepEqual(h.plays(), [END_AUDIO]);
+  h.players[0].emitEnded();
+  assert.deepEqual(h.plays(), [END_AUDIO, GUIDE_AUDIO]);
+  h.page.handleStop();
+  h.players[0].emitEnded();
+  assert.deepEqual(h.plays(), [END_AUDIO, GUIDE_AUDIO, START_AUDIO]);
+});
+
+test('both cues read the current account preference when triggered and can use the same chime', () => {
+  assert.ok(fs.statSync(path.join(__dirname, '../miniprogram', CHIME_AUDIO)).size > 0);
+  const key = 'timer_cues_v1:account:owner%2F1';
+  const h = createPage({ initialStorage: { userOpenId: 'owner/1', [GUEST_CUES]: { start: 'end', end: 'start' } } });
+  h.page.applyDuration(1);
+  h.page.startTimer();
+  h.storage.set(key, { start: 'chime', end: 'end' });
+  h.advance(5000);
+  assert.deepEqual(h.plays(), [CHIME_AUDIO]);
+  h.players[0].emitEnded();
+  h.storage.set(key, { start: 'chime', end: 'chime' });
+  h.advance(55000);
+  assert.deepEqual(h.plays(), [CHIME_AUDIO, CHIME_AUDIO]);
+  assert.equal(h.page.data.completionDuration, 1);
+});
+
+// Each of the three pulses joins two 400 ms long vibrations, with 600 ms between pulses.
+const vibrationTimes = start => [0, 400, 1400, 1800, 2800, 3200].map(offset => start + offset);
+
+test('three extended vibrations follow the preparation delay and repeat at the deadline or manual stop', () => {
+  for (const isCountdown of [true, false]) {
+    const h = createPage({ isCountdown, initialStorage: VIBRATION_SETTINGS });
+    h.page.applyDuration(1);
+    h.page.startTimer();
+    h.advance(4000);
+    h.page.pauseTimer();
+    h.advance(10000);
+    h.page.startTimer();
+    h.advance(56000);
+    if (!isCountdown) h.page.handleStop();
+    assert.equal(h.page.data.isRunning, false);
+    h.page.handleStop();
+    h.page.onHide(); // Switching tabs within the app lets the closing cue finish.
+    h.advance(5000);
+    assert.deepEqual(h.vibrations, [...vibrationTimes(15000), ...vibrationTimes(70000)]);
+    assert.deepEqual(h.plays(), []);
+    assert.equal(h.page.data.completionDuration, 1);
+  }
+});
+
+test('remaining vibrations are cancelled when a cue is interrupted or replaced', () => {
+  for (const [name, interrupt, expected] of [
+    ['pause and resume', h => { h.page.pauseTimer(); h.page.startTimer(); }, [5000]],
+    ['reset', h => h.page.resetTimer(), [5000]],
+    ['app exit', h => h.emitApp('hide'), [5000]],
+    ['unload', h => h.page.onUnload(), [5000]],
+    ['early stop', h => h.page.handleStop(), [5000, ...vibrationTimes(5200)]],
+    ['restart', h => { h.page.handleStop(); h.page.startTimer(); }, [5000, 5200]]
+  ]) {
+    const h = createPage({ initialStorage: VIBRATION_SETTINGS });
+    h.page.startTimer();
+    h.advance(5200);
+    interrupt(h);
+    h.advance(4000);
+    assert.deepEqual(h.vibrations, expected, name);
+  }
+});
+
+test('failed long vibrations fall back to one short vibration per pulse without delaying the guide', () => {
+  const h = createPage({ withGuide: true, initialStorage: { [GUEST_CUES]: { start: 'vibrate', end: 'chime' } } });
+  h.wx.vibrateShort = h.wx.vibrateLong;
+  h.wx.vibrateLong = options => options.fail({ errMsg: 'unavailable' });
+  h.page.startTimer();
+  h.advance(5000);
+  assert.deepEqual(h.vibrations, [5000]);
+  assert.deepEqual(h.plays(), [GUIDE_AUDIO]);
+  h.advance(4000);
+  assert.deepEqual(h.vibrations, [5000, 6400, 7800]);
+  h.page.handleStop();
+  assert.deepEqual(h.plays(), [GUIDE_AUDIO, CHIME_AUDIO]);
+});
+
+test('a device that limits back-to-back vibrations still receives all three reminders', () => {
+  const h = createPage({ initialStorage: VIBRATION_SETTINGS });
+  const record = h.wx.vibrateLong;
+  let requests = 0;
+  h.wx.vibrateLong = options => {
+    if (++requests % 2 === 1) record();
+    else options.fail({ errMsg: 'busy' });
+  };
+  h.page.startTimer();
+  h.advance(9000);
+  assert.deepEqual(h.vibrations, [5000, 6400, 7800]);
+  assert.deepEqual(h.toasts, []);
+});
+
+test('a device without vibration support gives one warning per cue and stays silent', () => {
+  const h = createPage({ initialStorage: VIBRATION_SETTINGS });
+  delete h.wx.vibrateLong;
+  h.page.startTimer();
+  h.advance(9000);
+  assert.equal(h.toasts.length, 1);
+  assert.match(h.toasts[0].title, /震动/);
+  assert.deepEqual(h.plays(), []);
+  assert.equal(h.page.data.isRunning, true);
+});
+
+test('invalid cue ids fall back independently and an unreadable identity never borrows guest preferences', () => {
+  for (const [initialStorage, expected] of [
+    [{ [GUEST_CUES]: { start: 'unknown', end: 'chime' } }, [START_AUDIO, CHIME_AUDIO]],
+    [{ [GUEST_CUES]: { start: 'chime', end: 'https://example.test/bell.mp3' } }, [CHIME_AUDIO, END_AUDIO]],
+    [{ userOpenId: {}, [GUEST_CUES]: { start: 'chime', end: 'chime' } }, [START_AUDIO, END_AUDIO]]
+  ]) {
+    const h = createPage({ initialStorage });
+    h.page.startTimer();
+    h.advance(5000);
+    h.page.handleStop();
+    assert.deepEqual(h.plays(), expected);
   }
 });
 

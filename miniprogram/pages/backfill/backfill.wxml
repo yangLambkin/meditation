@@ -72,7 +72,7 @@
       <textarea class="reason-input" value="{{reason}}" maxlength="500" disabled="{{submitting || activeRequest}}" placeholder="简要说明未及时记录的原因" placeholder-class="placeholder" bindinput="onReasonInput" />
       <text class="character-count">{{reason.length}} / 500</text>
       <view class="rules">
-        <text>通过后 72 小时内，在首页「记录静坐」逐次补录。</text>
+        <text>通过后 72 小时内，在「静坐」页逐次补录。</text>
         <text>日期以北京时间 02:00 换日，请勿重复补录。</text>
       </view>
       <text wx:if="{{submitError}}" class="error-message" selectable>{{submitError}}</text>
@@ -91,7 +91,7 @@
         <text class="reason" selectable>{{item.reason}}</text>
         <text wx:if="{{item.status === 'pending' && !item.expired}}" class="progress-note">等待管理员审批。</text>
         <text wx:if="{{item.status === 'pending' && !item.expired && item.expiresText}}" class="deadline">审批及补录截止：{{item.expiresText}}（北京时间）</text>
-        <text wx:if="{{item.status === 'approved' && !item.expired}}" class="progress-note">请于 {{item.expiresText}}（北京时间）前在首页「记录静坐」完成补录。</text>
+        <text wx:if="{{item.status === 'approved' && !item.expired}}" class="progress-note">请于 {{item.expiresText}}（北京时间）前在「静坐」页完成补录。</text>
         <text wx:if="{{item.status === 'rejected'}}" class="progress-note">可根据管理员回复重新申请。</text>
         <text wx:if="{{item.expired && item.status !== 'rejected'}}" class="progress-note">补录已到期，仍需补录请联系管理员。</text>
         <view wx:if="{{item.reply}}" class="reply"><text class="reply-label">管理员回复</text><text class="reply-content" selectable>{{item.reply}}</text><text class="time">{{item.updatedText}}</text></view>

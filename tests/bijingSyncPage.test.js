@@ -137,7 +137,7 @@ test('cloud preview directs users to the home upload button without silently upl
   await page.syncBijingNow();
   assert.equal(page.data.bijingSyncDetailsLoading, false);
   assert.equal(calls.retry.length, 0);
-  assert.match(page.data.bijingSyncDetailsError, /首页.*手动上传/);
+  assert.match(page.data.bijingSyncDetailsError, /「静坐」页.*重试上传/);
   assert.equal(calls.preview.length, 0);
   await page.confirmBijingSyncDate();
   assert.equal(calls.sync.length, 0);

@@ -3,7 +3,6 @@
     <view class="practice-record-copy">
       <view class="practice-record-heading">
         <text class="practice-record-name">{{record.typeName}}</text>
-        <text wx:if="{{record.practiceId}}" class="custom-record-label">自定义</text>
         <text class="practice-record-time">{{record.timeLabel}}{{record.saving ? ' · 保存中' : ''}}</text>
       </view>
       <text wx:if="{{record.preview}}" class="practice-record-preview">{{record.preview}}</text>

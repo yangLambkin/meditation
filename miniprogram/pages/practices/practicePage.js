@@ -100,6 +100,10 @@ function groupsFor(records) {
   });
   return [...byDate.values()].sort((a, b) => b.date.localeCompare(a.date));
 }
+function historyTime(row) {
+  // Match the system cursor's sort key for older records with no clock time.
+  return row.occurredAt || row.recordDate + ' 00:00:00';
+}
 function decorateCustomRecord(record, practice) {
   const journal = practice.mode === 'journal';
   // A new row uses its request UUID until the server assigns an entry ID.
@@ -120,7 +124,7 @@ function deleteCustomEntry(owner, { practiceId, id: entryId }) {
   if (queued.action === 'deleteEntry' && queued.practiceId === practiceId && queued.entryId === entryId) {
     return customPracticeApi.retry(owner);
   }
-  throw new Error('请先到「我的自定义功课」重试待确认的操作');
+  throw new Error('请先到「我的功课」重试待确认的操作');
 }
 function metricCards(stats) {
   const byType = stats && (stats.totals || stats.byType || stats.types || stats.totalsByType) || {};
@@ -260,13 +264,7 @@ module.exports = function createPracticePage(screen = 'home') { return {
     });
     this.refreshPending();
     this.refresh();
-    if (typeof wx.getStorageSync === 'function') {
-      const requested = wx.getStorageSync('practiceRecordEntry');
-      if (requested && TYPE_MAP[requested] && requested !== 'all' && requested !== 'sitting') {
-        wx.removeStorageSync('practiceRecordEntry');
-        this.openForm(requested);
-      }
-    }
+    if (screen === 'home') this.openRequestedPractice();
   },
   onHide() {
     if (this.data.showEntryPicker) this.closeEntryPicker();
@@ -301,21 +299,32 @@ module.exports = function createPracticePage(screen = 'home') { return {
     return { title: SHARE_TITLE, query: 'from=share', imageUrl: TIMELINE_SHARE_IMAGE };
   },
 
-  async refresh() {
+  async refresh({ reuseHistory = false } = {}) {
     this.closeDayStats();
     if (!this.data.enabled || this._visible === false) return;
     this.syncDisplayDate();
     if (screen === 'home') return this.refreshHome();
-    if (this._history && !this._history.current()) this.refreshTypeOptions();
+    const previous = this._history;
+    const sameView = previous?.current();
+    if (previous && !sameView) this.refreshTypeOptions();
     const generation = this._generation = (this._generation || 0) + 1;
     const account = ownerKey();
-    this._history = { owner: practiceAuth.getOwner(), current: () => generation === this._generation && account === ownerKey() };
+    const owner = practiceAuth.getOwner();
+    // Only a new page or a local filter change may reuse a recent read.
+    // Pull-to-refresh, writes, returning to the page and retries fetch anew.
+    const fresh = !!previous && !(reuseHistory && sameView);
+    const snapshot = owner && !fresh && customPracticeApi.getHistorySnapshot(owner);
+    const cache = snapshot && (previous?.cache?.snapshot === snapshot ? previous.cache : customHistory.createCache(snapshot));
+    const deferYear = this.data.view === 'detail' && this.data.statsPeriod === 'year' && (reuseHistory || previous?.deferYear);
+    this._history = { owner, cache, definitions: snapshot?.definitions, deferYear, fresh,
+      current: () => generation === this._generation && account === ownerKey() };
     const loadDetails = this.data.view === 'detail' || this.data.statsPeriod === 'month';
     this.setData({ loading: loadDetails, loadingMore: false, error: '', summaryError: '', feedFailure: null, summaryFailure: null,
+      ...(deferYear ? { summary: null, summaryLoading: false } : {}),
       customFeedError: '', customSummaryError: '', ...(this.data.detail?.practiceId ? { detail: null } : {}),
       records: [], groups: [], nextCursor: '', loaded: false });
     this.refreshPending();
-    await Promise.all([loadDetails && this.loadFeed(generation), this.loadSummary(generation)]);
+    await Promise.all([loadDetails && this.loadFeed(generation), !deferYear && this.loadSummary(generation)]);
   },
   async readHistoryCustom(period, range) {
     const history = this._history;
@@ -325,19 +334,27 @@ module.exports = function createPracticePage(screen = 'home') { return {
     const systemOnly = type !== 'all' && TYPE_MAP[type];
     if (systemOnly && customPracticeApi.getCachedActivePractices(owner)) return [];
     if (!history.definitions) {
-      history.definitions = customPracticeApi.list(owner, 'all', { refresh: true }).then(async definitions => {
+      history.definitions = customPracticeApi.list(owner, 'all', { refresh: history.fresh }).then(async definitions => {
+        if (!current()) return [];
+        history.cache = customHistory.createCache(customPracticeApi.getHistorySnapshot(owner));
         // A selected practice may have been hidden or archived since the last visit.
-        if (current() && this.refreshTypeOptions()) await this.refresh();
+        if (this.refreshTypeOptions()) await this.refresh({ reuseHistory: true });
         return definitions;
       });
     }
     const definitions = await history.definitions;
     if (!current() || systemOnly) return [];
     if (period === 'allTime') return customHistory.seriesFor(owner, definitions, type);
-    if (period === 'year') return customHistory.readRange(owner, definitions, type, range.startDate, range.endDate, current);
-    // Read the full practice month once for the detail list, calendar and trend.
+    const cache = history.cache;
+    if (period === 'year') return customHistory.readYear(owner, definitions, type, range.startDate, range.endDate, current, cache);
+    // A single first page also supplies the full monthly calendar and trend.
     if (!history.month) {
-      history.month = customHistory.readRange(owner, definitions, type, month + '-01', monthEnd, current, true);
+      history.month = customHistory.readMonth(owner, definitions, type, month, monthEnd, this.data.selectedDate,
+        current, cache, history.onPreview).then(({ series, nextPage, oldest }) => {
+        history.customPage = nextPage;
+        history.customOldest = oldest;
+        return series;
+      });
     }
     return history.month;
   },
@@ -347,15 +364,29 @@ module.exports = function createPracticePage(screen = 'home') { return {
       return await this.readHistoryCustom(period, range);
     } catch (error) {
       if (!history.current()) return [];
-      if (readFailure(error).requiresBinding) {
-        customPracticeApi.invalidateBinding(history.owner, error);
-        this.refreshTypeOptions();
-        throw error;
-      }
+      if (readFailure(error).requiresBinding) throw error;
       if (!TYPE_MAP[this.data.type]) throw error;
       this.setData({ [scope]: '自定义功课暂未载入，当前仅显示系统功课。' });
       return [];
     }
+  },
+  handleHistoryBindingFailure(error) {
+    const failure = readFailure(error);
+    if (!failure.requiresBinding) return false;
+    // A later page or a parallel summary may revoke access to an earlier page.
+    if (this._history?.owner) customPracticeApi.invalidateBinding(this._history.owner, error);
+    this._generation = (this._generation || 0) + 1;
+    this._history = null;
+    this.closeTypePicker();
+    this.refreshTypeOptions();
+    const text = message(error, failure.message);
+    this.setData({ records: [], groups: [], nextCursor: '', detail: null, recordContext: null,
+      summary: null, periodCards: [], monthCards: [], allTimeCards: [], calendar: [], yearMonths: [], trend: [],
+      loading: false, loadingMore: false, loaded: true, summaryLoading: false,
+      error: text, feedFailure: failure, summaryError: text, summaryFailure: failure,
+      dayStatsCards: [], dayStatsLoading: false,
+      ...(this.data.dayStatsDate ? { dayStatsError: text, dayStatsFailure: failure } : {}) });
+    return true;
   },
   async refreshHome() {
     this.syncDisplayDate();
@@ -692,18 +723,27 @@ module.exports = function createPracticePage(screen = 'home') { return {
     this._savingCustom = null;
     this.updateHomeRecords(this._homeFeedRecords);
   },
+  closeRecordForm() {
+    this.setData({ recordContext: null });
+  },
   onRecordInvalidBinding(event) {
     this._savingCustom = null;
-    return practiceEntry.pickerMethods.onRecordInvalidBinding.call(this, event);
+    if (!this.data.recordContext) return;
+    this.closeRecordForm();
+    wx.showToast({ title: event.detail.message, icon: 'none' });
+    return this.refresh();
   },
   onRecordSaved(event) {
     const context = this.data.recordContext;
     const entry = event?.detail?.entry;
     this._savingCustom = null;
-    if (context && entry && context.practice.id === entry.practiceId) {
+    if (!context) return;
+    if (entry && context.practice.id === entry.practiceId) {
       this.applyCustomEntryChange(context.owner, entry.practiceId, entry.id, entry);
     }
-    return practiceEntry.pickerMethods.onRecordSaved.call(this, event);
+    this.closeRecordForm();
+    wx.showToast({ title: context.entry ? '已更新' : '已保存', icon: 'success' });
+    return this.refresh();
   },
   applyCustomEntryChange(owner, practiceId, entryId, entry) {
     if (screen !== 'home' || !customPracticeApi.sameOwner(owner, practiceAuth.getOwner()) ||
@@ -752,52 +792,97 @@ module.exports = function createPracticePage(screen = 'home') { return {
     wx.navigateTo({ url: `/pages/practiceHistory/practiceHistory?view=${view}` });
   },
   async loadFeed(generation, cursor) {
-    const account = ownerKey();
+    if (generation !== this._generation) return;
     const { type, month, selectedDate } = this.data;
     const history = this._history;
     try {
-      const [response, series] = await Promise.all([
-        TYPE_MAP[type] && !history.moreLocal && practiceApi.feed({ month, type, dayStartHour: 2,
-          ...(selectedDate ? { date: selectedDate } : {}), ...(cursor ? { cursor } : {}) }),
-        !cursor && this.historyCustomOrFallback('customFeedError', 'month')
-      ]);
-      if (generation !== this._generation || account !== ownerKey()) return;
-      if (!cursor) {
-        history.byKey = new Map();
-        history.custom = series;
-        for (const { option, rows } of series) {
-          for (const entry of rows) {
-            if (selectedDate && entry.displayDate !== selectedDate) continue;
-            const record = decorateCustomRecord(entry, option);
-            history.byKey.set(record.key, record);
-          }
-        }
+      if (cursor && history.loadCustom) {
+        const page = await customHistory.readPage(history.owner, selectedDate || month, type, history.customPage);
+        if (!history.current()) return;
+        customHistory.addRecords(history.owner, history.custom, page.records);
+        history.customPage = page.nextPage;
+        history.customOldest = page.records[page.records.length - 1]?.occurredAt;
+        this.showHistoryRecords(null, history.custom, '', true);
+        return;
       }
-      if (response) {
-        const result = unpack(response);
-        const page = (result.records || []).map(decorate);
-        for (const record of page) history.byKey.set(record.key, record);
-        history.cursor = result.nextCursor || '';
-        const last = page[page.length - 1];
-        history.oldest = last && (last.occurredAt || last.recordDate);
+      const system = TYPE_MAP[type] && !history.moreLocal && practiceApi.feed({ month, type, dayStartHour: 2,
+        ...(selectedDate ? { date: selectedDate } : {}), ...(cursor ? { cursor: history.cursor } : {}) });
+      if (cursor) {
+        const response = await system;
+        if (history.current()) this.showHistoryRecords(response);
+        return;
       }
-      // Leave older custom rows for the next system page so loading more never
-      // inserts a newer record above an already displayed one.
-      const merged = [...history.byKey.values()].filter(row =>
-        !row.practiceId || !history.cursor || row.occurredAt >= history.oldest);
-      if (history.custom.length) merged.sort((a, b) =>
-        b.displayDate.localeCompare(a.displayDate) || b.occurredAt.localeCompare(a.occurredAt));
-      const limit = (cursor ? this.data.records.length : 0) + HISTORY_PAGE_SIZE;
-      history.moreLocal = merged.length > limit;
-      const nextCursor = history.moreLocal ? 'local' : history.cursor || '';
-      const records = merged.slice(0, limit).map(({ content, reflection, ...preview }) => preview);
-      this.setData({ records, groups: groupsFor(records), nextCursor, error: '', feedFailure: null, loaded: true });
+      // On older servers a preview may be ready before the full month.
+      const first = new Promise(resolve => {
+        history.onPreview = (series, boundary) => resolve({ series, boundary });
+      });
+      const complete = this.historyCustomOrFallback('customFeedError', 'month');
+      const [response, result] = await Promise.all([system, Promise.race([first, complete])]);
+      if (!history.current()) return;
+      if (result.boundary) {
+        this.showHistoryRecords(response, result.series, result.boundary);
+        const series = await complete;
+        if (history.current()) this.showHistoryRecords(response, series);
+      } else this.showHistoryRecords(response, result);
     } catch (error) {
-      if (generation === this._generation && account === ownerKey()) this.setData({
+      if (history.current() && !this.handleHistoryBindingFailure(error)) this.setData({
+        ...(!cursor ? { records: [], groups: [], nextCursor: '', detail: null } : {}),
         error: message(error, '暂时无法读取功课记录，请重试'), feedFailure: readFailure(error, '功课记录暂时无法读取，请稍后重试。'), loaded: true });
     } finally {
-      if (generation === this._generation && account === ownerKey()) this.setData({ loading: false, loadingMore: false });
+      history.onPreview = null;
+      if (history.current() && (this.data.loading || this.data.loadingMore)) this.setData({ loading: false, loadingMore: false });
     }
+  },
+  showHistoryRecords(response, series, boundary = '', append = false) {
+    const history = this._history;
+    if (series) {
+      if (!append) history.byKey = new Map();
+      history.custom = series;
+      for (const { option, rows } of series) {
+        for (const entry of rows) {
+          if (this.data.selectedDate && entry.displayDate !== this.data.selectedDate) continue;
+          const key = option.type + ':' + entry.id;
+          if (history.byKey.has(key)) continue;
+          history.byKey.set(key, { key, id: entry.id, practiceId: option.practiceId, entry, option,
+            displayDate: entry.displayDate, occurredAt: entry.occurredAt });
+        }
+      }
+    }
+    if (response) {
+      const result = unpack(response);
+      const page = (result.records || []).map(decorate);
+      for (const record of page) history.byKey.set(record.key, record);
+      history.cursor = result.nextCursor || '';
+      const last = page[page.length - 1];
+      history.oldest = last && historyTime(last);
+    }
+    // Merge only the prefix covered by both feeds. Read the feed that has
+    // reached the newer timestamp next. At equal times custom rows come first.
+    const merged = [...history.byKey.values()].filter(row =>
+      (!boundary || historyTime(row) >= boundary) &&
+      (row.practiceId ? !history.cursor || row.occurredAt >= history.oldest
+        : !history.customPage || historyTime(row) > history.customOldest));
+    const byId = history.custom[0]?.definition.historyVersion === 1;
+    if (history.custom.length) merged.sort((a, b) =>
+      b.displayDate.localeCompare(a.displayDate) || b.occurredAt.localeCompare(a.occurredAt) ||
+      Number(!!b.practiceId) - Number(!!a.practiceId) || (byId && a.practiceId ? b.id - a.id : 0));
+    const limit = (series && !append ? 0 : this.data.records.length) + HISTORY_PAGE_SIZE;
+    history.moreLocal = merged.length > limit;
+    history.loadCustom = !history.moreLocal && history.customPage && (!history.cursor || history.customOldest >= history.oldest);
+    const nextCursor = boundary || history.moreLocal ? 'local' : history.loadCustom ? 'custom' : history.cursor || '';
+    // Defer text previews for older pages until they are actually shown.
+    const records = merged.slice(0, limit).map(row => {
+      if (row.practiceId && row.option) {
+        row = decorateCustomRecord(row.entry, row.option);
+        history.byKey.set(row.key, row);
+      }
+      const { content, reflection, ...item } = row;
+      return item;
+    });
+    if (boundary && !records.length) return;
+    this.setData({ records, groups: groupsFor(records), nextCursor, error: '', feedFailure: null, loaded: true,
+      ...(this.data.detail?.practiceId && !history.byKey.has(this.data.detail.key) ? { detail: null } : {}),
+      loading: false, loadingMore: !!boundary });
   },
   async loadSummary(generation) {
     const account = ownerKey();
@@ -834,7 +919,7 @@ module.exports = function createPracticePage(screen = 'home') { return {
       // Adding these counts would double-count days shared by multiple practices.
       const cumulativePracticeCount = isCumulative && type === 'all' && customCount > 0
         ? periodCards.filter(card => card.records > 0).length : 0;
-      this.setData({ summary, monthCards, allTimeCards,
+      this.setData({ summary: true, monthCards, allTimeCards,
         recordCount, practiceDays, cumulativePracticeCount, calendarDayCount: isCumulative && !TYPE_MAP[type],
         overviewTotal: selectedCard && selectedCard.value || 0,
         overviewUnit, overviewLabel: ({ 次: '累计次数', 件: '累计件数', 分钟: '累计时间', 条: '累计条数' })[overviewUnit] || '',
@@ -848,7 +933,7 @@ module.exports = function createPracticePage(screen = 'home') { return {
         calendar: statsPeriod === 'month' ? makeCalendar(selectedMonth, daily, type, this.data.selectedDate) : [],
         ...(statsPeriod === 'month' ? makeTrend(selectedMonth, daily, type) : { trend: [], trendMax: 0, trendWidth: 0 }), summaryError: '', summaryFailure: null });
     } catch (error) {
-      if (generation === this._generation && account === ownerKey()) this.setData({
+      if (generation === this._generation && account === ownerKey() && !this.handleHistoryBindingFailure(error)) this.setData({
         summaryError: message(error, '统计暂时无法读取，请重试'), summaryFailure: readFailure(error, '功课统计暂时无法读取，请稍后重试。') });
     } finally {
       if (generation === this._generation && account === ownerKey()) this.setData({ summaryLoading: false });
@@ -940,44 +1025,61 @@ module.exports = function createPracticePage(screen = 'home') { return {
     this.closeTypePicker();
     if (this.data.type === choice.type && !filterChanged) return;
     this.setData({ typeIndex, type: choice.type, selectedDate: '' });
-    this.refresh();
+    return this.refresh({ reuseHistory: true });
   },
   onMonthChange(event) {
     const month = event.detail.value.slice(0, 7);
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || month > practiceDay.getPracticeDate().slice(0, 7)) return;
     this.setData({ month, year: month.slice(0, 4), monthLabel: monthLabel(month), monthEnd: monthEnd(month), selectedDate: '' });
-    return this.refresh();
+    return this.refresh({ reuseHistory: true });
   },
   changeStatsPeriod(event) {
     const statsPeriod = event.currentTarget.dataset.period;
     if (!['month', 'year', 'allTime'].includes(statsPeriod) || statsPeriod === this.data.statsPeriod) return;
-    this.setData({ statsPeriod });
-    return this.refresh();
+    this.setData({ view: 'stats', statsPeriod });
+    return this.refresh({ reuseHistory: true });
   },
   onYearChange(event) {
     const year = String(event.detail.value).slice(0, 4);
     if (!/^[1-9]\d{3}$/.test(year) || year > practiceDay.getPracticeDate().slice(0, 4) || year === this.data.year) return;
     this.setData({ year });
-    return this.refresh();
+    return this.refresh({ reuseHistory: true });
   },
   selectYearMonth(event) {
     const month = event.currentTarget.dataset.month;
     if (typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || !month.startsWith(`${this.data.year}-`) || month > practiceDay.getPracticeDate().slice(0, 7)) return;
     this.setData({ statsPeriod: 'month', month, monthLabel: monthLabel(month), monthEnd: monthEnd(month), selectedDate: '' });
-    return this.refresh();
+    return this.refresh({ reuseHistory: true });
   },
   onDateChange(event) { this.selectDay(event.detail.value); },
   selectCalendarDay(event) { this.selectDay(event.currentTarget.dataset.date); },
   selectDay(date) {
     if (!date || !date.startsWith(`${this.data.month}-`) || date > practiceDay.getPracticeDate()) return;
     this.setData({ selectedDate: date, view: 'detail' });
-    this.refresh();
+    return this.refresh({ reuseHistory: true });
   },
-  clearDate() { this.setData({ selectedDate: '' }); this.refresh(); },
+  clearDate() { this.setData({ selectedDate: '' }); return this.refresh({ reuseHistory: true }); },
   changeView(event) {
     const view = event.currentTarget.dataset.view;
     this.setData({ view });
-    if (view === 'detail' && !this.data.loaded && !this.data.loading && this._history?.current()) {
+    const history = this._history;
+    if (!history?.current()) return;
+    // Do not queue older months behind a detail request when the user
+    // leaves an annual report that is still loading.
+    if (view === 'detail' && this.data.statsPeriod === 'year' && this.data.summaryLoading) {
+      return this.refresh({ reuseHistory: true });
+    }
+    const needsSummary = view === 'stats' && history.deferYear;
+    const needsFeed = view === 'detail' && !this.data.loaded && !this.data.loading;
+    if ((needsSummary || needsFeed) && history.cache?.snapshot &&
+        history.cache.snapshot !== customPracticeApi.getHistorySnapshot(history.owner)) {
+      return this.refresh({ reuseHistory: true });
+    }
+    if (needsSummary) {
+      history.deferYear = false;
+      return this.loadSummary(this._generation);
+    }
+    if (needsFeed) {
       this.setData({ loading: true });
       return this.loadFeed(this._generation);
     }
@@ -992,6 +1094,15 @@ module.exports = function createPracticePage(screen = 'home') { return {
     this.setData({ dayStatsDate: date });
     return this.loadDayStats(date);
   },
+  async readCustomDay(owner, date, current) {
+    const snapshot = customPracticeApi.getHistorySnapshot(owner);
+    const cache = snapshot && this._history?.cache?.snapshot === snapshot ? this._history.cache : null;
+    const definitions = cache ? snapshot.definitions : await customPracticeApi.list(owner, 'active');
+    if (!current()) return [];
+    const hidden = new Set(customPracticeApi.getHiddenIds(owner));
+    const visible = definitions.filter(item => !item.archivedAt && !hidden.has(item.id));
+    return customHistory.readDay(owner, visible, date, current, cache);
+  },
   async loadDayStats(date) {
     const account = ownerKey();
     const generation = this._generation;
@@ -1005,11 +1116,7 @@ module.exports = function createPracticePage(screen = 'home') { return {
       const owner = practiceAuth.getOwner();
       const [response, series] = await Promise.all([
         practiceApi.summary({ month: date.slice(0, 7), type: 'all', date, dayStartHour: 2 }),
-        owner ? customPracticeApi.list(owner, 'active').then(definitions => {
-          if (!current()) return [];
-          const hidden = new Set(customPracticeApi.getHiddenIds(owner));
-          return customHistory.readRange(owner, definitions.filter(item => !hidden.has(item.id)), 'all', date, date, current);
-        }).catch(error => {
+        owner ? this.readCustomDay(owner, date, current).catch(error => {
           if (readFailure(error).requiresBinding) throw error;
           if (current()) this.setData({ dayCustomError: '自定义功课暂未载入，当前仅显示系统功课。' });
           return [];
@@ -1027,7 +1134,7 @@ module.exports = function createPracticePage(screen = 'home') { return {
       this.setData({ dayStatsCards, dayStatsRecordCount: dayStatsCards.reduce((sum, card) => sum + card.records, 0),
         dayStatsPracticeCount: dayStatsCards.filter(card => card.records > 0 || card.value > 0).length });
     } catch (error) {
-      if (current()) this.setData({ dayStatsError: message(error, '当天统计暂时无法读取，请稍后重试。'),
+      if (current() && !this.handleHistoryBindingFailure(error)) this.setData({ dayStatsError: message(error, '当天统计暂时无法读取，请稍后重试。'),
         dayStatsFailure: readFailure(error, '当天统计暂时无法读取，请稍后重试。') });
     } finally {
       if (current()) this.setData({ dayStatsLoading: false });
@@ -1137,11 +1244,36 @@ module.exports = function createPracticePage(screen = 'home') { return {
     } catch (error) { if (owner === ownerKey()) wx.showToast({ title: message(error, '删除登记尚未完成，请重试'), icon: 'none' }); }
     finally { this.setData({ pendingActionId: '' }); this.refreshPending(); }
   },
+  openRequestedPractice() {
+    const requested = practiceEntry.takeRecordEntry();
+    if (!requested) return;
+    if (!this.data.enabled) return wx.showToast({ title: '功课录入暂未启用', icon: 'none' });
+    if (this._savingCustom || this._savingSystem || this.data.formBusy) {
+      return wx.showToast({ title: '上一条功课正在保存', icon: 'none' });
+    }
+    if (this.data.showForm || this.data.recordContext) {
+      return wx.showToast({ title: '请先完成当前记录', icon: 'none' });
+    }
+    if (typeof requested === 'string') {
+      if (TYPE_MAP[requested] && requested !== 'all' && requested !== 'sitting') this.openForm(requested);
+      return;
+    }
+    const owner = practiceAuth.getOwner();
+    if (!customPracticeApi.sameOwner(requested.owner, owner)) {
+      return wx.showToast({ title: '账号或绑定已变化，请重新选择功课', icon: 'none' });
+    }
+    // refreshHome 已从选择器共用的缓存恢复当前可见功课，无需等待网络刷新。
+    const choice = this._customEntries?.find(item => item.practiceId === requested.practiceId);
+    if (!choice) return wx.showToast({ title: '功课入口已更新，请重新选择', icon: 'none' });
+    practiceEntry.openCustomRecord(this, owner, choice);
+  },
   choosePractice() {
     if (this._savingCustom || this._savingSystem) return wx.showToast({ title: '上一条功课正在保存', icon: 'none' });
-    practiceEntry.choosePractice(this, type => {
-      if (type === 'sitting') return this.openSittingForm();
-      this.openForm(type);
+    if (this.data.recordContext) return;
+    practiceEntry.choosePractice(this, (choice, owner) => {
+      if (choice.practiceId) return practiceEntry.openCustomRecord(this, owner, choice);
+      if (choice.type === 'sitting') return this.openSittingForm();
+      this.openForm(choice.type);
     });
   },
   openSittingForm() {

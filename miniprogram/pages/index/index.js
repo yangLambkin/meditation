@@ -19,6 +19,18 @@ function refreshAlertsAfterAccountChange(previousAccount, account) {
   if (app && typeof app.refreshSyncAlert === 'function') app.refreshSyncAlert({ force: true });
 }
 
+function shouldLaunchRecords() {
+  const app = typeof getApp === 'function' ? getApp() : null;
+  if (!app || typeof app.takeLaunchTab !== 'function' || app.takeLaunchTab() !== 'records') return false;
+  // 优先处理当前账号的补录请求，无法核实时也留在静坐页。
+  try {
+    const backfill = wx.getStorageSync('homeBackfillIntent');
+    return !backfill || backfill.account !== wx.getStorageSync('userOpenId');
+  } catch (_) {
+    return false;
+  }
+}
+
 Page({
   ...homeBackfill.methods,
   ...practiceEntry.pickerMethods,
@@ -33,8 +45,8 @@ Page({
     userNickname: '觉察者', // 用户昵称，默认为"觉察者"
     wisdomQuote: '"' + dailyWisdom.DEFAULT_QUOTE + '"', // 每日一言金句
     hasUserInfo: false, // 是否已获取用户信息
+    openingRecords: false,
     recordsVisible: true,
-    recordContext: null,
     checkinDate: '',
     checkinTime: '',
     minCheckinDate: '',
@@ -78,11 +90,9 @@ Page({
 
   openPracticePicker() {
     if (!practiceEntry.recordsVisible()) return;
-    practiceEntry.choosePractice(this, type => {
-      if (type === 'sitting') return this.openCheckinModal();
-      try { wx.setStorageSync('practiceRecordEntry', type); }
-      catch (_) { wx.showToast({ title: '暂时无法打开功课，请重试', icon: 'none' }); return; }
-      wx.switchTab({ url: '/pages/practices/practices' });
+    practiceEntry.choosePractice(this, (choice, owner) => {
+      if (choice.type === 'sitting') return this.openCheckinModal();
+      practiceEntry.switchToRecords(choice, owner);
     });
   },
 
@@ -1708,6 +1718,8 @@ Page({
    * 生命周期函数--监听页面加载
    */
   onLoad(options) {
+    this._launchRecords = shouldLaunchRecords();
+    if (this._launchRecords) this.setData({ openingRecords: true });
     console.log('=== index页面onLoad函数开始 ===');
     console.log('页面参数:', options);
     if (this._stopCheckinSyncWatch) this._stopCheckinSyncWatch();
@@ -1786,6 +1798,25 @@ Page({
     syncTabBar(this);
     this._checkinPageHidden = false;
     this.showTimerCompletionNotice();
+    const launchRecords = this._launchRecords;
+    this._launchRecords = false;
+    let sittingEntry;
+    try { sittingEntry = wx.getStorageSync('practiceSittingEntry'); }
+    catch (_) { return this.showSittingPage(); }
+    if (!launchRecords || sittingEntry || this._timerCompletionNoticeShowing || !practiceEntry.recordsVisible()) {
+      return this.showSittingPage(sittingEntry);
+    }
+    const fail = () => {
+      if (this._checkinPageHidden || !this.data.openingRecords) return;
+      this.showSittingPage();
+      wx.showToast({ title: '记录页打开失败，请重试', icon: 'none' });
+    };
+    try { wx.switchTab({ url: '/pages/practices/practices', fail }); }
+    catch (_) { fail(); }
+  },
+
+  showSittingPage(sittingEntry) {
+    if (this.data.openingRecords) this.setData({ openingRecords: false });
     if (this.data.showForm && this._checkinEditAccount !== this.getCheckinActionAccount()) {
       this._checkinEditToken = null;
       this.setData({ showForm: false, formBusy: false, formReflection: '', formError: '' });
@@ -1794,7 +1825,7 @@ Page({
     this.initHomeBackfill();
     this.watchBijingRecordSync();
     // 记录页选择静坐后继续使用原手动录入流程。
-    if (wx.getStorageSync('practiceSittingEntry')) {
+    if (sittingEntry) {
       wx.removeStorageSync('practiceSittingEntry');
       this.openCheckinModal();
     }

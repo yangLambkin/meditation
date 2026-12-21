@@ -100,6 +100,24 @@ test('daily card enables native friend and timeline share menus on arrival', () 
   assert.deepEqual(Array.from(h.calls.menus[0].menus), ['shareAppMessage', 'shareTimeline']);
 });
 
+test('short Chinese quotes break at a pause on both pages while the original text travels intact', () => {
+  const sender = createPage();
+  sender.page.onLoad({});
+  sender.page.onShow();
+  const quote = '每朵花只能成为自己，玫瑰花只能成为玫瑰花。';
+  sender.publishWisdom(quote);
+  assert.equal(sender.page.data.displayQuote, '每朵花只能成为自己，\n玫瑰花只能成为玫瑰花。');
+  assert.equal(sender.page.getDailyImageSnapshot().wisdomQuote, quote);
+  const options = optionsFromQuery(sender.page.getShareQuery());
+  assert.equal(options.quote, 'q1:' + quote);
+  const recipient = createPage();
+  recipient.page.onLoad(options);
+  assert.equal(recipient.page.data.displayQuote, sender.page.data.displayQuote);
+  sender.publishWisdom('安住于当下。');
+  assert.equal(sender.page.data.displayQuote, '');
+  sender.page.onHide();
+});
+
 test('friend and timeline shares preserve the displayed card, date and wisdom without profile data', async () => {
   const h = createPage();
   h.page.onLoad({});

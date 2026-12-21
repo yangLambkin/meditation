@@ -24,9 +24,97 @@ page {
   overflow: hidden;
 }
 
+.launch-card {
+  padding: 32rpx;
+}
+
+.launch-options {
+  display: flex;
+  gap: 20rpx;
+  margin-top: 24rpx;
+}
+
+button.launch-option {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 12rpx;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  border: 2rpx solid #edf0f3;
+  border-radius: 16rpx;
+  background: #fff;
+  color: #657183;
+  font-size: 28rpx;
+  line-height: 88rpx;
+}
+
+.launch-option::after {
+  border: none;
+}
+
+button.launch-option.selected {
+  border-color: #b29764;
+  background: #faf7f0;
+  color: #896b38;
+  font-weight: 600;
+}
+
+button.launch-option[disabled] {
+  opacity: 0.5;
+}
+
+.cue-card {
+  padding: 32rpx 32rpx 12rpx;
+}
+
+.cue-row,
+.cue-choice {
+  display: flex;
+  align-items: center;
+  min-height: 100rpx;
+  font-size: 28rpx;
+}
+
+.cue-row + .cue-row {
+  border-top: 1rpx solid #edf0f3;
+}
+
+.cue-picker {
+  flex: 1;
+  min-width: 0;
+}
+
+.cue-value {
+  margin-left: auto;
+  margin-right: 8rpx;
+  color: #657183;
+}
+
+.cue-choice .settings-chevron {
+  transform: rotate(90deg);
+}
+
+button.cue-preview {
+  width: 112rpx;
+  margin: 0 0 0 24rpx;
+  padding: 0;
+  border-radius: 16rpx;
+  background: #faf7f0;
+  color: #896b38;
+  font-size: 26rpx;
+  font-weight: 500;
+  line-height: 68rpx;
+}
+
+.cue-preview::after {
+  border: none;
+}
+
 /* 导航行用 view，避免原生 button 的默认定宽样式把内容挤到中间。 */
 .settings-row {
-  position: relative;
   display: flex;
   align-items: center;
   box-sizing: border-box;
@@ -34,16 +122,6 @@ page {
   min-height: 160rpx;
   padding: 32rpx;
   text-align: left;
-}
-
-.settings-row + .settings-row::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 128rpx;
-  right: 32rpx;
-  height: 1rpx;
-  background: #f0f2f5;
 }
 
 .settings-row-hover {

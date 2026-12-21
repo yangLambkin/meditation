@@ -15,10 +15,14 @@ const snapshot = {
 
 function harness({ imageInfo, exportImage, decode, selector, nextTick, context } = {}) {
   const text = [], images = [], fills = [], clears = [], requests = [], exports = [], exportSizes = [], selectors = [], decoded = [], scales = [], states = [];
+  const shadows = [];
   const page = { id: 'page', _isUnloaded: false };
   const ctx = {
     font: '20px sans-serif', fillStyle: '#000', textAlign: 'left', textBaseline: 'top',
+    origin: [0, 0], angle: 0, shadowBlur: 0, shadowOffsetY: 0,
     scale(x, y) { scales.push([x, y]); },
+    translate(x, y) { this.origin = [x, y]; },
+    rotate(angle) { this.angle += angle; },
     measureText(value) {
       const size = Number.parseFloat(this.font);
       return { width: Array.from(value).reduce((width, char) => width + size * (/^[\x00-\x7F]$/.test(char) ? 0.6 : 1), 0) };
@@ -29,10 +33,15 @@ function harness({ imageInfo, exportImage, decode, selector, nextTick, context }
     drawImage(image, ...args) {
       assert.equal(typeof image, 'object', 'native 2d drawImage requires decoded Image objects, never string paths');
       assert.equal(image.loaded, true);
+      assert.equal(this.shadowBlur, 0, 'card shadows must not blur the image or QR code');
+      assert.equal(this.angle, 0);
       images.push([image.src, ...args]);
     },
-    beginPath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {}, closePath() {}, fill() {}, arc() {}, clip() {},
-    save() { states.push({ font: this.font, fillStyle: this.fillStyle, textAlign: this.textAlign }); },
+    beginPath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {}, closePath() {}, arc() {}, clip() {}, stroke() {},
+    fill() {
+      if (this.shadowBlur) shadows.push({ origin: this.origin, angle: this.angle, offset: this.shadowOffsetY });
+    },
+    save() { states.push({ ...this }); },
     restore() { Object.assign(this, states.pop()); }
   };
   const canvas = {
@@ -76,7 +85,7 @@ function harness({ imageInfo, exportImage, decode, selector, nextTick, context }
       options.success({ tempFilePath: 'wxfile://daily-image.png' });
     }
   };
-  return { page, ctx, canvas, wxApi, text, images, fills, clears, requests, exports, exportSizes, selectors, decoded, scales,
+  return { page, ctx, canvas, wxApi, text, images, fills, shadows, clears, requests, exports, exportSizes, selectors, decoded, scales,
     generate(data = snapshot, api = poster) { return api.generateDailyPoster(page, data, wxApi); } };
 }
 
@@ -106,6 +115,34 @@ test('exports the current daily card, quote and accurate statistics through a mo
   assert.deepEqual([options.destWidth, options.destHeight, options.fileType], [1500, 2668, 'png']);
   assert.equal(h.requests.length, 0, 'package/local images decode directly');
   assert.ok(h.decoded.every(image => image.onload === null && image.onerror === null));
+});
+
+test('two angled paper backs sit behind one upright card on personal and shared posters', async () => {
+  for (const isSharedView of [false, true]) {
+    const h = harness();
+    await h.generate({ ...snapshot, isSharedView });
+    const [right, left, face] = h.shadows;
+    assert.equal(h.shadows.length, 3);
+    assert.ok(right.angle > 0 && right.origin[0] > poster.WIDTH / 2);
+    assert.ok(left.angle < 0 && left.origin[0] < poster.WIDTH / 2 && left.origin[1] < right.origin[1]);
+    assert.ok(h.shadows.every(layer => layer.offset > 0));
+    assert.equal(face.angle, 0);
+    assert.deepEqual(h.images.filter(([source]) => source === snapshot.displayImage),
+      [[snapshot.displayImage, 210, 261, 330, 480]]);
+  }
+});
+
+test('poster quotes wrap at a natural pause and keep closing punctuation off the next line', async () => {
+  for (const [before, after] of [
+    ['每朵花只能成为自己，', '玫瑰花只能成为玫瑰花。'],
+    ['一心之力 乃至于此，起心动念 境随心化，', '人心坚定了一条路，整个世界都会为他让路'],
+    ['静'.repeat(18), '心。']
+  ]) {
+    const h = harness();
+    await h.generate({ ...snapshot, wisdomQuote: before + after });
+    const lines = h.text.filter(item => item.size === 28);
+    assert.deepEqual(lines.map(item => item.value), [before, after]);
+  }
 });
 
 test('waits for page layout before selecting and decoding the native canvas', async () => {

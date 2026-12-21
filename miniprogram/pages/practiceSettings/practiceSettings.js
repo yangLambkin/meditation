@@ -1,17 +1,18 @@
 const preferences = require('../../utils/practicePreferences.js');
-const custom = require('../../utils/customPracticeApi.js');
+const customPractices = require('./customPractices.js');
 
 Page({
-  data: { recordsVisible: true, entries: [], visibleCount: 0, hiddenCount: 0, error: '' },
+  ...customPractices,
+  data: { ...customPractices.data, recordsVisible: true, entries: [], visibleCount: 0, hiddenCount: 0, error: '' },
 
-  async onShow() {
+  onShow() {
     this.loadPreferences();
-    try {
-      const owner = custom.getOwner();
-      if (owner && custom.getCachedPractices(owner) === null) await custom.list(owner, 'all');
-    } catch (_) {
-      // Opening the management page retries a failed preload.
-    }
+    return this.showCustomPractices();
+  },
+
+  async onPullDownRefresh() {
+    this.loadPreferences();
+    try { await this.reload(); } finally { wx.stopPullDownRefresh(); }
   },
 
   loadPreferences() {
@@ -30,7 +31,7 @@ Page({
     this.setData({ recordsVisible: event.detail.value === true });
     try {
       if (!this._account || this._account !== preferences.currentAccountKey()) {
-        this.loadPreferences();
+        this.onShow();
         wx.showToast({ title: '账号已变化，请重新设置', icon: 'none' });
         return;
       }
@@ -63,7 +64,7 @@ Page({
   savePreferences(hiddenTypes, previousEntries = this.data.entries) {
     try {
       if (!this._account || this._account !== preferences.currentAccountKey()) {
-        this.loadPreferences();
+        this.onShow();
         wx.showToast({ title: '账号已变化，请重新设置', icon: 'none' });
         return false;
       }

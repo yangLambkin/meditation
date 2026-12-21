@@ -1,0 +1,26 @@
+<view class="settings-card definition-form">
+  <view class="field">
+    <text class="label">功课名称</text>
+    <view class="field-control">
+      <input class="amount-input" aria-label="功课名称" value="{{name}}" maxlength="30" placeholder="例如：诵读、睡前反思" bindinput="setName" disabled="{{busy || pendingAction}}" />
+    </view>
+  </view>
+  <view class="field">
+    <text class="label">记录方式</text>
+    <view class="mode-choices">
+      <button class="mode-choice {{mode === 'count' ? 'selected' : ''}}" data-mode="count" bindtap="setMode" disabled="{{locked || busy || pendingAction}}">计数</button>
+      <button class="mode-choice {{mode === 'journal' ? 'selected' : ''}}" data-mode="journal" bindtap="setMode" disabled="{{locked || busy || pendingAction}}">文字记录</button>
+    </view>
+  </view>
+  <view wx:if="{{mode === 'count'}}" class="field">
+    <text class="label">计数单位</text>
+    <view class="field-control">
+      <input class="amount-input" aria-label="计数单位" value="{{unit}}" maxlength="8" placeholder="例如：遍、次、页" bindinput="setUnit" disabled="{{locked || busy || pendingAction}}" />
+    </view>
+  </view>
+  <text class="caption field-hint">{{locked ? '已有记录，只能修改功课名称。' : mode === 'count' ? '每次填写数量，可附上感悟。' : '每次写一段正文，按条统计。'}}</text>
+  <view class="form-actions">
+    <button class="secondary-button" bindtap="closeEditor" disabled="{{busy}}">取消</button>
+    <button class="primary-button {{busy || pendingAction || pendingReadFailed ? 'primary-button-disabled' : ''}}" bindtap="saveDefinition" loading="{{busy}}" disabled="{{busy || pendingAction || pendingReadFailed}}">{{editId ? '保存修改' : '新建并显示'}}</button>
+  </view>
+</view>

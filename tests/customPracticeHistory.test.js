@@ -262,3 +262,164 @@ test('changing the student binding clears private options, selection and late jo
   assert.equal(metric(page, 'custom-8'), undefined);
   page.onHide();
 });
+
+test('the records tab supplies only complete calendar months and never just a three-day preview', async () => {
+  const rows = [entry, { ...entry, id: 6, body: '月初', occurredAt: '2026-10-01 02:00:00' }];
+  for (const partial of [false, true]) {
+    let reads = 0;
+    const { customApi, page, calls, storage } = createPage({
+      customList: () => [{ ...journal, recordCount: 2 }],
+      customRequest: ({ query }) => {
+        reads++;
+        if (query.pageSize === 100 && partial) return { records: [rows[query.page - 1]], pageSize: 1, total: 2 };
+        return result(rows);
+      }
+    });
+    const owner = customApi.getOwner();
+    await customApi.list(owner, 'active');
+    const recent = await customApi.recentEntries(owner, 8, '2026-10-29', '2026-10-31', '2026-10-31');
+    assert.equal(recent.length, 1);
+    const before = reads;
+    await page.refresh();
+    assert.deepEqual(keys(page), ['custom-8:7', 'custom-8:6']);
+    assert.equal(reads - before, partial ? 1 : 0);
+    assert.equal(calls.customList.length, 1);
+    assert.ok(!JSON.stringify(storage).includes('月初'));
+    await page.selectDay('2026-10-01');
+    assert.deepEqual(keys(page), ['custom-8:6']);
+    await page.clearDate();
+    await page.openDayStats(event({ date: '2026-10-01' }));
+    assert.equal(page.data.dayStatsRecordCount, 1);
+    assert.equal(reads - before, partial ? 1 : 0);
+    assert.equal(calls.customList.length, 1);
+  }
+});
+
+test('explicit refresh, expiration and confirmed writes invalidate same-count history text', async () => {
+  let body = '初稿';
+  const { page, advance, calls, customApi } = createPage({
+    customList: () => [journal],
+    customRequest: ({ action }) => action === 'entries' ? result([{ ...entry, body }]) : { ...entry, body }
+  });
+  await page.refresh();
+  body = '网页编辑';
+  await page.onPullDownRefresh();
+  assert.equal(page.data.records[0].preview, body);
+  body = '另一设备编辑';
+  advance(31000);
+  await page.selectDay('2026-10-30');
+  assert.equal(page.data.records[0].preview, body);
+  body = '本机更正';
+  await customApi.save(customApi.getOwner(), { action: 'updateEntry', practiceId: 8, entryId: entry.id, payload: { body } });
+  await page.clearDate();
+  assert.equal(page.data.records[0].preview, body);
+  assert.equal(calls.customList.length, 4);
+});
+
+test('long journals render the first page while later records and the complete calendar are still loading', async () => {
+  const last = deferred();
+  const rows = Array.from({ length: 40 }, (_, index) => ({ ...entry, id: index + 10 }));
+  const { page } = createPage({
+    customList: () => [{ ...journal, recordCount: 41 }],
+    customRequest: ({ query }) => query.page === 1 ? { records: rows, total: 41, pageSize: 40 } : last.promise
+  });
+  const read = page.refresh();
+  await settle();
+  assert.equal(page.data.loading, false);
+  assert.equal(page.data.records.length, 40);
+  assert.equal(page.data.summaryLoading, true);
+  assert.equal(page.data.loadingMore, true);
+  assert.ok(!JSON.stringify(page.data).includes(entry.body));
+  page.openDetail(event({ key: 'custom-8:10' }));
+  assert.equal(page.data.detail.content, entry.body);
+  page.closeDetail();
+  last.resolve({ records: [{ ...entry, occurredAt: '2026-10-01 12:00:00' }], total: 41, pageSize: 40 });
+  await read;
+  assert.equal(page.data.periodRecordCount, 41);
+  assert.equal(page.data.periodPracticeDays, 2);
+  assert.equal(page.data.loadingMore, false);
+  await page.loadMore();
+  assert.equal(keys(page).at(-1), 'custom-8:7');
+});
+
+test('a failed later page cannot become a cached complete month', async () => {
+  const last = deferred();
+  let complete = false;
+  const { page } = createPage({
+    customList: () => [{ ...journal, recordCount: 2 }],
+    customRequest: ({ query }) => {
+      if (complete) return result([entry, { ...entry, id: 1 }]);
+      return query.page === 1 ? { records: [entry], total: 2, pageSize: 1 } : last.promise;
+    }
+  });
+  const read = page.refresh();
+  await settle();
+  assert.ok(page.data.loadingMore);
+  last.reject(new Error('断线'));
+  await read;
+  assert.deepEqual(keys(page), []);
+  assert.ok(page.data.customSummaryError);
+  assert.ok(page.data.customFeedError);
+  complete = true;
+  await page.selectDay('2026-10-30');
+  assert.deepEqual(keys(page), ['custom-8:7', 'custom-8:1']);
+  assert.equal(page.data.periodRecordCount, 2);
+});
+
+test('a delayed second page does not replace a newer filter or fill its cache with incomplete results', async () => {
+  const last = deferred();
+  const rows = [entry, { ...entry, id: 2, occurredAt: '2026-10-01 10:00:00' }];
+  const { page } = createPage({
+    customList: () => [{ ...journal, recordCount: 2 }],
+    feed: () => ({ records: [{ id: 3, type: 'walking', occurredAt: '2026-10-02 10:00:00', durationMinutes: 30 }] }),
+    customRequest: ({ query }) => query.page === 1 ? { records: [entry], total: 2, pageSize: 1 } : last.promise
+  });
+  const old = page.refresh();
+  await settle();
+  assert.deepEqual(keys(page), ['custom-8:7'], 'older system rows wait for the custom cursor');
+  page.openTypePicker();
+  await page.onTypeChange({ detail: { type: 'walking' } });
+  last.resolve({ records: rows.slice(1), total: 2, pageSize: 1 });
+  await old;
+  assert.deepEqual(keys(page), ['walking:3']);
+  page.openTypePicker();
+  await page.onTypeChange({ detail: { type: 'all' } });
+  assert.deepEqual(keys(page), ['custom-8:7', 'walking:3', 'custom-8:2']);
+});
+
+test('a fully covered current year skips every older month when using the original monthly API', async () => {
+  let reads = 0;
+  const { page, calls } = createPage({
+    customList: () => [journal],
+    customRequest: () => { reads++; return result([entry]); }
+  });
+  await page.refresh();
+  await page.changeStatsPeriod(event({ period: 'year' }));
+  assert.equal(page.data.periodRecordCount, 1);
+  assert.equal(reads, 1);
+  assert.equal(calls.customList.length, 1);
+});
+
+test('leaving a slow annual report keeps delayed results out of the new detail view', async () => {
+  const delayed = deferred();
+  const { page } = createPage({
+    now: '2026-12-15T12:00:00+08:00',
+    customList: (_, status) => {
+      if (status === 'all') return [{ ...journal, historyVersion: 1 }];
+      if (status === 'history:2026') return delayed.promise;
+      return { records: [], nextPage: null, daily: [] };
+    }
+  });
+  const year = page.changeStatsPeriod(event({ period: 'year' }));
+  await settle();
+  await page.changeView(event({ view: 'detail' }));
+  assert.equal(page.data.loaded, true);
+  assert.equal(page.data.summaryLoading, false);
+  delayed.resolve({ daily: [{ practiceId: 8, date: '2026-10-31', recordCount: 1, value: 1 }] });
+  await year;
+  assert.equal(page.data.summary, null);
+  await page.changeView(event({ view: 'stats' }));
+  assert.equal(page.data.periodLabel, '2026年');
+  assert.equal(page.data.periodRecordCount, 1);
+  assert.equal(page.data.customSummaryError, '');
+});

@@ -40,7 +40,7 @@ button.home-practice-hover { background: #f3eddf; }
 .home-stats-error .inline-button { flex-shrink: 0; padding-right: 2rpx; }
 .home-no-practices { margin-top: 0; }
 .home-recent { margin-top: 32rpx; }
-.custom-practices-entry { display: flex; align-items: center; justify-content: space-between; margin-top: 16rpx; padding: 22rpx 24rpx; border: 1rpx solid #edf0f3; border-radius: 20rpx; background: #fff; color: #9c8050; font-size: 27rpx; }
+.my-practices-entry { display: flex; align-items: center; justify-content: space-between; margin-top: 16rpx; padding: 22rpx 24rpx; border: 1rpx solid #edf0f3; border-radius: 20rpx; background: #fff; color: #9c8050; font-size: 27rpx; }
 button.day-stats-button { display: flex; align-items: center; flex-shrink: 0; gap: 12rpx; width: auto; min-height: 64rpx; margin: 0; border-radius: 12rpx; color: #9c8050; background: transparent; font-size: 24rpx; font-weight: 500; line-height: 1.5; white-space: nowrap; }
 .day-stats-button > text { display: block; }
 .day-stats-arrow { display: block; flex-shrink: 0; width: 12rpx; height: 12rpx; box-sizing: border-box; border-top: 2rpx solid #b29764; border-right: 2rpx solid #b29764; transform: rotate(45deg); }
@@ -54,7 +54,6 @@ button.day-stats-button { display: flex; align-items: center; flex-shrink: 0; ga
 .practice-record-copy { flex: 1; min-width: 0; }
 .practice-record-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 14rpx; }
 .practice-record-name { min-width: 0; word-break: break-all; color: #596273; font-size: 27rpx; font-weight: 500; }
-.custom-record-label { color: #9c8050; background: #faf7f0; font-size: 20rpx; line-height: 32rpx; padding: 0 8rpx; border-radius: 6rpx; white-space: nowrap; }
 .practice-record-time { color: #a1a8b2; font-size: 22rpx; }
 .practice-record-preview { display: block; overflow: hidden; margin-top: 10rpx; color: #99a1ae; font-size: 24rpx; line-height: 1.6; text-overflow: ellipsis; white-space: nowrap; }
 .practice-record-quantity { flex-shrink: 0; display: flex; align-items: baseline; gap: 8rpx; }

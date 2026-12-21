@@ -772,7 +772,7 @@ test('an uncertain custom deletion retries only the matching entry with the orig
   assert.match(h.calls.toast.at(-1).title, /超时/);
   await confirm(2);
   assert.equal(writes.length, 1);
-  assert.match(h.calls.toast.at(-1).title, /我的自定义功课/);
+  assert.match(h.calls.toast.at(-1).title, /我的功课/);
   await confirm(1);
   assert.deepEqual(writes[1], writes[0]);
   assert.equal(h.customApi.pending(h.customApi.getOwner()), null);

@@ -5,6 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const pagePath = path.join(__dirname, '../miniprogram/pages/practiceSettings/practiceSettings.js');
+const customPath = path.join(path.dirname(pagePath), 'customPractices.js');
 const preferencesPath = path.join(__dirname, '../miniprogram/utils/practicePreferences.js');
 const PREFIX = 'practice_entry_preferences_v1';
 const keyFor = openid => openid === undefined || openid === null || openid === ''
@@ -14,7 +15,7 @@ const TYPES = ['sitting', 'walking', 'instant', 'learning', 'kindness', 'clappin
 const plain = value => JSON.parse(JSON.stringify(value));
 const changeEvent = (type, value) => ({ currentTarget: { dataset: { type } }, detail: { value } });
 
-function createPage({ openid = 'oz-owner', hiddenTypes, recordsVisible, custom = { getOwner: () => null } } = {}) {
+function createPage({ openid = 'oz-owner', hiddenTypes, recordsVisible, custom } = {}) {
   const storage = new Map([['userOpenId', openid]]);
   if (hiddenTypes !== undefined) storage.set(keyFor(openid), structuredClone(hiddenTypes));
   if (recordsVisible !== undefined) storage.set(recordsKeyFor(openid), recordsVisible);
@@ -38,11 +39,20 @@ function createPage({ openid = 'oz-owner', hiddenTypes, recordsVisible, custom =
   const module = { exports: {} };
   vm.runInNewContext(fs.readFileSync(preferencesPath, 'utf8'), { module, exports: module.exports, wx, console }, { filename: preferencesPath });
   const preferences = module.exports;
+  const management = { exports: {} };
+  vm.runInNewContext(fs.readFileSync(customPath, 'utf8'), {
+    module: management, wx, console,
+    require(name) {
+      assert.equal(name, '../../utils/customPracticeApi.js');
+      return { getOwner: () => null, sameOwner: (a, b) => !!a && a === b, pending: () => null,
+        getHiddenIds: () => [], managementDefinition: item => item, ...custom };
+    }
+  }, { filename: customPath });
   function openPage() {
     let definition;
     vm.runInNewContext(fs.readFileSync(pagePath, 'utf8'), {
       require(name) {
-        if (name === '../../utils/customPracticeApi.js') return custom;
+        if (name === './customPractices.js') return management.exports;
         assert.equal(name, '../../utils/practicePreferences.js');
         return preferences;
       },
@@ -60,11 +70,11 @@ function createPage({ openid = 'oz-owner', hiddenTypes, recordsVisible, custom =
 
 function visibleTypes(page) { return plain(page.data.entries.filter(item => item.visible).map(item => item.type)); }
 
-test('settings renders immediately and preloads a missing management list for its shortcut', async () => {
+test('system switches work immediately and retain changes while the custom list loads on the same page', async () => {
   const owner = { openid: 'oz-owner' }, calls = [];
-  let finish, cached = null;
+  let finish;
   const h = createPage({ custom: {
-    getOwner: () => owner, getCachedPractices: () => cached,
+    getOwner: () => owner, getCachedPractices: () => null,
     list(account, status) {
       calls.push([account, status]);
       return new Promise(resolve => { finish = resolve; });
@@ -73,11 +83,32 @@ test('settings renders immediately and preloads a missing management list for it
   const opening = h.page.onShow();
   assert.deepEqual(visibleTypes(h.page), TYPES);
   assert.deepEqual(calls, [[owner, 'all']]);
-  cached = [];
-  finish(cached);
+  h.page.onEntryChange(changeEvent('walking', false));
+  finish([{ id: 5, name: '读经', mode: 'count', unit: '遍' }]);
   await opening;
-  await h.page.onShow();
+  assert.equal(h.page.data.practices[0].name, '读经');
+  assert.equal(h.page.data.practices[0].showInRecords, true);
+  assert.equal(h.page.data.hiddenCount, 1);
   assert.equal(calls.length, 1);
+});
+
+test('My Practices uses one row layout with passive names and no standalone history or statistics routes', () => {
+  const read = ext => fs.readFileSync(pagePath.replace(/\.js$/, ext), 'utf8');
+  const markup = read('.wxml');
+  assert.equal(JSON.parse(read('.json')).navigationBarTitleText, '我的功课');
+  assert.match(markup, /is="practice-row" wx:for="{{entries}}"/);
+  assert.match(markup, /is="practice-row" wx:for="{{practices}}"/);
+  assert.match(markup, /bindchange="onEntryChange"/);
+  assert.match(markup, /bindchange="onVisibilityChange"/);
+  assert.doesNotMatch(markup, /<navigator|bindtap="openPractice"|entry-chevron/);
+  assert.doesNotMatch(markup.split('<template name="practice-row">')[1].split('class="row-actions"')[0], /bindtap|catchtap/);
+  const root = path.resolve(path.dirname(pagePath), '../..');
+  const app = JSON.parse(fs.readFileSync(path.join(root, 'app.json')));
+  assert.ok(app.pages.includes('pages/practiceSettings/practiceSettings'));
+  assert.ok(!app.subPackages.some(pkg => pkg.root === 'subpackages/custom'));
+  const detail = fs.readFileSync(path.join(root, 'templates/practiceDetail.wxml'), 'utf8');
+  assert.doesNotMatch(detail, /查看功课统计|detail\.practiceId|subpackages\/custom/);
+  assert.match(detail, /长按记录可/);
 });
 
 test('onShow renders all default practice entries with their metadata and no storage writes', () => {

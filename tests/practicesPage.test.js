@@ -974,6 +974,12 @@ test('calendar quantity labels retain small values and compact large daily total
   }
 });
 
+test('practice history omits the custom practice management link but keeps the sitting history link', () => {
+  const page = historyTemplate();
+  assert.doesNotMatch(page, /我的自定义功课|\/subpackages\/custom\/pages\/practices\/practices/);
+  assert.match(page, /bindtap="openOriginalHistory"/);
+});
+
 test('statistics expose monthly, yearly and cumulative totals and label calendar records as entries', () => {
   const page = historyTemplate();
   assert.doesNotMatch(page, /更多统计|showMoreStats|toggleMoreStats|more-stats-toggle|calendar-marker|calendar-title|calendar-total/);
@@ -1671,7 +1677,14 @@ test('retry also rechecks original cloud confirmation and shows specific source 
 
 test('five tab navigation retains the home sitting entry and records page', () => {
   const app = JSON.parse(fs.readFileSync(path.join(__dirname, '../miniprogram/app.json'), 'utf8'));
-  assert.deepEqual(app.tabBar.list.map(item => item.text), ['首页', '计时', '记录', '团队', '我']);
+  assert.deepEqual(app.tabBar.list.map(item => item.text), ['静坐', '计时', '记录', '团队', '我']);
+  const sitting = app.tabBar.list[0];
+  assert.equal(sitting.pagePath, 'pages/index/index');
+  assert.equal(sitting.iconPath, '/images/icons/sitting.png');
+  assert.equal(sitting.selectedIconPath, '/images/icons/sitting-active.png');
+  for (const icon of [sitting.iconPath, sitting.selectedIconPath]) {
+    assert.ok(fs.existsSync(path.join(__dirname, '../miniprogram', icon)));
+  }
   assert.equal(app.tabBar.list[2].pagePath, 'pages/practices/practices');
   assert.equal(app.tabBar.list[1].pagePath, 'pages/timer/timer');
   const home = fs.readFileSync(path.join(__dirname, '../miniprogram/pages/index/index.wxml'), 'utf8');

@@ -1,5 +1,5 @@
 <!--pages/index/index.wxml-->
-<view class="flex-col page">
+<view wx:if="{{!openingRecords}}" class="flex-col page">
   <view class="flex-col section">
     <view class="flex-col home-overview">
       <view class="flex-col group">
@@ -287,4 +287,4 @@
     </view>
   </view>
 </view>
-<student-binding-reminder />
+<student-binding-reminder wx:if="{{!openingRecords}}" />

@@ -1,4 +1,4 @@
-// Rebuild home/team/me tab icons and the timer settings icon at 3× density.
+// Rebuild sitting/team/me tab icons and the selected timer icon at 3× density.
 // Run: swift scripts/generateTabIcons.swift. Record tab icons use renderPracticeRecordIcons.js.
 import Foundation
 import CoreGraphics
@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 
 let output = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("miniprogram/images/icons")
 let size = 81
-for name in ["home", "timer", "team", "me"] {
+for name in ["sitting", "timer", "team", "me"] {
   for active in (name == "timer" ? [true] : [false, true]) {
     let color: [CGFloat] = active ? [CGFloat(178)/255, CGFloat(151)/255, CGFloat(100)/255, 1] : [CGFloat(153)/255, CGFloat(161)/255, CGFloat(174)/255, 1]
     let context = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
@@ -37,9 +37,24 @@ for name in ["home", "timer", "team", "me"] {
       context.strokePath()
     }
     switch name {
-    case "home":
-      line([(3.5, 12), (13.5, 3.5), (23.5, 12)])
-      line([(5.5, 10.5), (5.5, 23), (10.5, 23), (10.5, 16), (16.5, 16), (16.5, 23), (21.5, 23), (21.5, 10.5)])
+    case "sitting":
+      // 七支坐：头身端正，双手在腹前结定印。
+      ellipse(10.3, 2, 6.4, 6.4)
+      context.move(to: CGPoint(x: 6.5, y: 18.5))
+      context.addCurve(to: CGPoint(x: 11.9, y: 11.4), control1: CGPoint(x: 7.7, y: 13.8), control2: CGPoint(x: 8.4, y: 11.4))
+      context.addLine(to: CGPoint(x: 15.1, y: 11.4))
+      context.addCurve(to: CGPoint(x: 20.5, y: 18.5), control1: CGPoint(x: 18.6, y: 11.4), control2: CGPoint(x: 19.3, y: 13.8))
+      context.move(to: CGPoint(x: 10.3, y: 15.5))
+      context.addQuadCurve(to: CGPoint(x: 13.5, y: 17.4), control: CGPoint(x: 11.1, y: 17.4))
+      context.addQuadCurve(to: CGPoint(x: 16.7, y: 15.5), control: CGPoint(x: 15.9, y: 17.4))
+      // 后腿在交叠处留白，缩小到导航栏尺寸时仍能看清前后关系。
+      context.move(to: CGPoint(x: 10.1, y: 20))
+      context.addLine(to: CGPoint(x: 6.5, y: 18.5))
+      context.addCurve(to: CGPoint(x: 6, y: 24), control1: CGPoint(x: 2.1, y: 16.6), control2: CGPoint(x: 0.7, y: 24.5))
+      context.addCurve(to: CGPoint(x: 20.5, y: 18.5), control1: CGPoint(x: 10.5, y: 23.6), control2: CGPoint(x: 15.3, y: 20.7))
+      context.addCurve(to: CGPoint(x: 21, y: 24), control1: CGPoint(x: 24.9, y: 16.6), control2: CGPoint(x: 26.3, y: 24.5))
+      context.addQuadCurve(to: CGPoint(x: 16.9, y: 23.2), control: CGPoint(x: 19, y: 23.8))
+      context.strokePath()
     case "timer":
       ellipse(4, 6, 19, 19)
       line([(13.5, 10), (13.5, 15.5), (17, 18)])

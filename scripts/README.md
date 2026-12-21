@@ -26,7 +26,7 @@ node scripts/runRecomputeBadges.js report --env isolated-test --nickname '示例
 
 | 命令 | 产物及依赖 |
 | --- | --- |
-| `swift scripts/generateTabIcons.swift` | 首页、团队、我导航图标及计时选中图标；需要 macOS Swift |
+| `swift scripts/generateTabIcons.swift` | 静坐、团队、我导航图标及计时选中图标；需要 macOS Swift |
 | `node scripts/renderPracticeRecordIcons.js` | 从 SVG 生成记录导航 PNG；需要 `rsvg-convert` |
 | `node scripts/renderPracticeShareCovers.js` | 功课分享封面；需要 `rsvg-convert` |
 | `node scripts/renderDailyShareCover.js [预览目录绝对路径]` | 静心卡分享封面及可选预览；需要 `rsvg-convert` |

@@ -2,15 +2,18 @@ const { getAvatarInitial, getAvatarSource } = require('./avatar.js');
 
 const WIDTH = 750;
 const HEIGHT = 1334;
+const SCALE = 2;
 const DEFAULT_IMAGE = '/images/p1.png';
 const QR_IMAGE = '/images/miniP.jpg';
 const ASSET_TIMEOUT_MS = 4000;
 const CANVAS_TIMEOUT_MS = 4000;
 const EXPORT_TIMEOUT_MS = 10000;
 const COLORS = {
-  paper: '#f7f5ef', card: '#ffffff', ink: '#343c37',
-  muted: '#879087', gold: '#b29764', line: '#ede9df', tint: '#f5f1e8'
+  paper: '#f5f2ea', card: '#fffefa', ink: '#333d37',
+  muted: '#76796e', gold: '#b29764', line: '#eae5da', tint: '#f8f6f0'
 };
+const DATE_FONT = 'Georgia, "Times New Roman", serif';
+const QUOTE_FONT = '"Songti SC", "STSong", "SimSun", serif';
 
 // SDK versions may return Promises as well as invoking supplied callbacks.
 function invokeOnce(invoke, success, fail) {
@@ -144,22 +147,7 @@ function loadImage(canvas, source, wxApi) {
   });
 }
 
-function drawingContext(native) {
-  const ctx = {
-    setFillStyle(value) { native.fillStyle = value; },
-    setGlobalCompositeOperation(value) { native.globalCompositeOperation = value; },
-    setFontSize(value) { native.font = `${value}px sans-serif`; },
-    setTextAlign(value) { native.textAlign = value; },
-    setTextBaseline(value) { native.textBaseline = value; }
-  };
-  for (const name of ['beginPath', 'moveTo', 'lineTo', 'quadraticCurveTo', 'closePath', 'fill',
-    'fillText', 'fillRect', 'drawImage', 'measureText', 'save', 'restore', 'arc', 'clip']) {
-    ctx[name] = native[name].bind(native);
-  }
-  return ctx;
-}
-
-function roundedRect(ctx, x, y, width, height, radius, color) {
+function roundedPath(ctx, x, y, width, height, radius) {
   ctx.beginPath();
   ctx.moveTo(x + radius, y);
   ctx.lineTo(x + width - radius, y);
@@ -171,15 +159,19 @@ function roundedRect(ctx, x, y, width, height, radius, color) {
   ctx.lineTo(x, y + radius);
   ctx.quadraticCurveTo(x, y, x + radius, y);
   ctx.closePath();
-  ctx.setFillStyle(color);
+}
+
+function roundedRect(ctx, x, y, width, height, radius, color) {
+  roundedPath(ctx, x, y, width, height, radius);
+  ctx.fillStyle = color;
   ctx.fill();
 }
 
-function text(ctx, value, x, y, size, color = COLORS.ink, align = 'left') {
-  ctx.setFontSize(size);
-  ctx.setFillStyle(color);
-  ctx.setTextAlign(align);
-  ctx.setTextBaseline('top');
+function text(ctx, value, x, y, size, color = COLORS.ink, align = 'left', family = 'sans-serif') {
+  ctx.font = `${size}px ${family}`;
+  ctx.fillStyle = color;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'top';
   ctx.fillText(String(value == null ? '' : value), x, y);
 }
 
@@ -197,19 +189,23 @@ function ellipsis(ctx, value, maxWidth) {
 function quoteLines(ctx, value, maxWidth, maxLines) {
   const characters = Array.from(String(value || '静心即是修心，心安即是归处。').replace(/\s+/g, ' ').trim());
   const lines = [];
-  let current = '';
-  for (let index = 0; index < characters.length; index++) {
-    const next = current + characters[index];
-    if (current && measure(ctx, next) > maxWidth) {
-      if (lines.length === maxLines - 1) {
-        lines.push(ellipsis(ctx, current + characters.slice(index).join(''), maxWidth));
-        return lines;
-      }
-      lines.push(current);
-      current = characters[index];
-    } else current = next;
+  while (characters.length) {
+    let end = 0, pause = 0;
+    while (end < characters.length && measure(ctx, characters.slice(0, end + 1).join('')) <= maxWidth) {
+      if (/[，。；：！？,;!?]/.test(characters[end])) pause = end + 1;
+      end++;
+    }
+    if (end === characters.length || lines.length === maxLines - 1) {
+      lines.push(ellipsis(ctx, characters.join(''), maxWidth));
+      break;
+    }
+    // 句末只挤进一两个字时，从标点处换行。短句也尽量按完整的分句排成两行。
+    if (pause && (end - pause <= 2 || measure(ctx, characters.slice(pause).join('')) <= maxWidth)) {
+      end = pause;
+    }
+    while (end > 1 && /[，。；：！？、）》】」』”’.,;!?]/.test(characters[end])) end--;
+    lines.push(characters.splice(0, Math.max(1, end)).join('').trim());
   }
-  if (current) lines.push(current);
   return lines;
 }
 
@@ -221,6 +217,55 @@ function drawFittedImage(ctx, image, x, y, width, height) {
   ctx.drawImage(image.image || image.path, x + (width - drawWidth) / 2, y + (height - drawHeight) / 2, drawWidth, drawHeight);
 }
 
+// 与 daily1.wxss 一致。Canvas 阴影按物理像素计算，不跟随 ctx.scale。
+function drawCardStack(ctx, main) {
+  const centerX = WIDTH / 2, centerY = 501;
+  function back(dx, dy, degrees, color) {
+    ctx.save();
+    ctx.translate(centerX + dx, centerY + dy);
+    ctx.rotate(degrees * Math.PI / 180);
+    ctx.shadowColor = 'rgba(72, 56, 28, 0.11)';
+    ctx.shadowOffsetY = 6 * SCALE;
+    ctx.shadowBlur = 20 * SCALE;
+    roundedRect(ctx, -148, -215, 296, 430, 15, color);
+    ctx.shadowColor = 'transparent';
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(146, 125, 86, 0.10)';
+    ctx.stroke();
+    ctx.restore();
+  }
+  back(56, 2, 10, '#f7f4ed');
+  back(-40, -58, -9, '#faf8f3');
+
+  const x = centerX - 165, y = centerY - 240;
+  ctx.save();
+  ctx.shadowColor = 'rgba(65, 49, 22, 0.13)';
+  ctx.shadowOffsetY = 10 * SCALE;
+  ctx.shadowBlur = 28 * SCALE;
+  roundedRect(ctx, x, y, 330, 480, 15, '#ffffff');
+  ctx.restore();
+
+  ctx.save();
+  roundedPath(ctx, x, y, 330, 480, 15);
+  ctx.clip();
+  drawFittedImage(ctx, main, x, y, 330, 480);
+  ctx.restore();
+}
+
+function drawLotus(ctx, x, y) {
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.quadraticCurveTo(x - 11, y + 11, x, y + 22);
+  ctx.quadraticCurveTo(x + 11, y + 11, x, y);
+  for (const side of [-1, 1]) {
+    ctx.moveTo(x + side * 22, y + 13);
+    ctx.quadraticCurveTo(x + side * 6, y + 13, x + side * 3, y + 26);
+    ctx.quadraticCurveTo(x + side * 19, y + 26, x + side * 22, y + 13);
+  }
+  ctx.fillStyle = COLORS.gold;
+  ctx.fill();
+}
+
 function drawAvatar(ctx, image, nickname) {
   ctx.save();
   ctx.beginPath();
@@ -230,7 +275,7 @@ function drawAvatar(ctx, image, nickname) {
     const edge = Math.min(image.width, image.height);
     ctx.drawImage(image.image || image.path, (image.width - edge) / 2, (image.height - edge) / 2, edge, edge, 80, 967, 64, 64);
   } else {
-    ctx.setFillStyle(COLORS.gold);
+    ctx.fillStyle = COLORS.gold;
     ctx.fillRect(80, 967, 64, 64);
     text(ctx, getAvatarInitial(nickname), 112, 984, 30, '#ffffff', 'center');
   }
@@ -245,60 +290,66 @@ function safeCount(value) {
 function drawDailyPoster(ctx, snapshot, assets = {}) {
   const data = snapshot || {};
   const main = assets.main || { path: DEFAULT_IMAGE, width: 495, height: 720 };
-  ctx.setFillStyle(COLORS.paper);
+  ctx.fillStyle = COLORS.paper;
   ctx.fillRect(0, 0, WIDTH, HEIGHT);
-  roundedRect(ctx, 32, 32, 686, 1188, 28, COLORS.card);
-  text(ctx, '静 心 卡', 80, 73, 23, COLORS.gold);
-  text(ctx, String(data.day || '').padStart(2, '0'), 76, 119, 76);
-  text(ctx, data.month || '', 185, 131, 27, COLORS.ink);
-  text(ctx, `${data.year || ''} 年`, 187, 172, 22, COLORS.muted);
-  text(ctx, data.weekDay || '', 670, 137, 25, COLORS.ink, 'right');
-  ctx.setFontSize(22);
-  text(ctx, ellipsis(ctx, data.lunarDate, 235), 670, 174, 22, COLORS.muted, 'right');
-  ctx.setFillStyle(COLORS.line);
-  ctx.fillRect(80, 218, 590, 1);
+  roundedRect(ctx, 32, 32, 686, 1180, 28, COLORS.card);
+  ctx.fillStyle = '#daceb5';
+  ctx.fillRect(252, 81, 54, 1);
+  ctx.fillRect(444, 81, 54, 1);
+  text(ctx, '静 心 卡', WIDTH / 2, 69, 23, '#947746', 'center');
+  text(ctx, String(data.day || '').padStart(2, '0'), 76, 105, 88, COLORS.ink, 'left', DATE_FONT);
+  text(ctx, data.month || '', 192, 115, 30, COLORS.ink, 'left', DATE_FONT);
+  text(ctx, `${data.year || ''} 年`, 193, 158, 22, COLORS.muted);
+  text(ctx, data.weekDay || '', 670, 117, 26, COLORS.ink, 'right');
+  ctx.font = '22px sans-serif';
+  text(ctx, ellipsis(ctx, data.lunarDate, 235), 670, 158, 22, COLORS.muted, 'right');
 
-  // The photograph/card keeps its native aspect ratio on every export.
-  roundedRect(ctx, 184, 249, 382, 504, 18, COLORS.tint);
-  drawFittedImage(ctx, main, 200, 261, 350, 480);
-  ctx.setFontSize(28);
+  drawCardStack(ctx, main);
+  ctx.font = `28px ${QUOTE_FONT}`;
   const lines = quoteLines(ctx, data.wisdomQuote, 548, 4);
-  const firstLine = 808 + Math.max(0, 4 - lines.length) * 14;
-  lines.forEach((line, index) => text(ctx, line, WIDTH / 2, firstLine + index * 38, 28, COLORS.ink, 'center'));
+  const firstLine = lines.length === 4 ? 770 : 852 - (lines.length - 1) * 22;
+  if (lines.length < 4) drawLotus(ctx, WIDTH / 2, firstLine - 47);
+  lines.forEach((line, index) => text(ctx, line, WIDTH / 2, firstLine + index * 43, 28, '#3e493e', 'center', QUOTE_FONT));
 
+  ctx.fillStyle = COLORS.line;
+  ctx.fillRect(80, 950, 590, 1);
   if (data.isSharedView && data.session) {
-    ctx.setFontSize(30);
-    text(ctx, ellipsis(ctx, data.session.name, 590), 80, 975, 30, COLORS.ink);
-    text(ctx, `${data.session.dateLabel} ${data.session.timeLabel} 收坐`, 80, 1024, 23, COLORS.muted);
-    text(ctx, `静坐 ${data.session.minutes} 分钟`, 80, 1076, 39, COLORS.ink);
-    text(ctx, '把这一刻的安静，分享给你', 80, 1142, 22, COLORS.gold);
+    ctx.font = '30px sans-serif';
+    text(ctx, ellipsis(ctx, data.session.name, 590), WIDTH / 2, 977, 30, COLORS.ink, 'center');
+    text(ctx, `${data.session.dateLabel} ${data.session.timeLabel} 收坐`, WIDTH / 2, 1020, 22, COLORS.muted, 'center');
+    text(ctx, `静坐 ${data.session.minutes} 分钟`, WIDTH / 2, 1073, 38, COLORS.ink, 'center');
+    text(ctx, '把这一刻的安静，分享给你', WIDTH / 2, 1140, 22, '#947746', 'center');
   } else if (data.isSharedView) {
-    text(ctx, '一张静心卡，一份安静', WIDTH / 2, 1011, 30, COLORS.ink, 'center');
-    text(ctx, '愿你在忙碌里，也有片刻安住。', WIDTH / 2, 1063, 23, COLORS.muted, 'center');
-    roundedRect(ctx, 310, 1131, 130, 2, 1, COLORS.gold);
+    text(ctx, '一张静心卡，一份安静', WIDTH / 2, 1022, 30, COLORS.ink, 'center');
+    text(ctx, '愿你在忙碌里，也有片刻安住。', WIDTH / 2, 1080, 23, COLORS.muted, 'center');
   } else {
     drawAvatar(ctx, assets.avatar, data.userName);
-    ctx.setFontSize(27);
-    text(ctx, ellipsis(ctx, data.userName || '静心者', 472), 164, 970, 27);
-    ctx.setFontSize(21);
-    const badge = data.highestLevelBadge && data.highestLevelBadge.name;
-    text(ctx, ellipsis(ctx, badge || '每天，和自己安静相处', 472), 164, 1011, 21, badge ? COLORS.gold : COLORS.muted);
-    ctx.setFillStyle(COLORS.line);
-    ctx.fillRect(80, 1058, 590, 1);
-    ctx.fillRect(375, 1088, 1, 70);
-    text(ctx, `${safeCount(data.totalCount)} 次`, 225, 1083, 43, COLORS.ink, 'center');
-    text(ctx, '今日静坐', 225, 1142, 22, COLORS.muted, 'center');
-    text(ctx, `${safeCount(data.totalMinutes)} 分钟`, 525, 1083, 43, COLORS.ink, 'center');
-    text(ctx, '本次静坐', 525, 1142, 22, COLORS.muted, 'center');
+    ctx.font = '21px sans-serif';
+    const badge = ellipsis(ctx, data.highestLevelBadge && data.highestLevelBadge.name, 158);
+    const badgeWidth = badge ? measure(ctx, badge) + 32 : 0;
+    if (badge) {
+      roundedRect(ctx, 670 - badgeWidth, 976, badgeWidth, 46, 23, '#f7f1e4');
+      text(ctx, badge, 654, 988, 21, '#876c3b', 'right');
+    }
+    ctx.font = '27px sans-serif';
+    text(ctx, ellipsis(ctx, data.userName || '静心者', 482 - badgeWidth), 164, 985, 27);
+
+    roundedRect(ctx, 80, 1051, 590, 124, 16, COLORS.tint);
+    ctx.fillStyle = '#e2ddcf';
+    ctx.fillRect(375, 1085, 1, 56);
+    text(ctx, `${safeCount(data.totalCount)} 次`, 228, 1071, 36, COLORS.ink, 'center');
+    text(ctx, '今日静坐', 228, 1128, 22, COLORS.muted, 'center');
+    text(ctx, `${safeCount(data.totalMinutes)} 分钟`, 522, 1071, 36, COLORS.ink, 'center');
+    text(ctx, '本次静坐', 522, 1128, 22, COLORS.muted, 'center');
   }
 
-  text(ctx, '觉察计时器', 56, 1251, 25, COLORS.ink);
-  text(ctx, '每天，留一点时间给自己', 56, 1290, 21, COLORS.muted);
+  text(ctx, '觉察计时器', 64, 1242, 25, COLORS.ink);
+  text(ctx, '每天，留一点时间给自己', 64, 1283, 21, COLORS.muted);
   const qr = assets.qr || { path: QR_IMAGE, width: 344, height: 344 };
   // Blend the QR's white paper into the footer without changing its dark marks.
   ctx.save();
-  ctx.setGlobalCompositeOperation('multiply');
-  drawFittedImage(ctx, qr, 604, 1230, 96, 96);
+  ctx.globalCompositeOperation = 'multiply';
+  drawFittedImage(ctx, qr, 588, 1224, 100, 100);
   ctx.restore();
 }
 
@@ -318,7 +369,7 @@ function exportImage(canvas, wxApi) {
     // type=2d draws synchronously; legacy ctx.draw/canvasId cannot export it.
     // Omitting crop dimensions exports the entire physical backing store.
     invokeOnce(callbacks => wxApi.canvasToTempFilePath({
-      canvas, destWidth: WIDTH * 2, destHeight: HEIGHT * 2, fileType: 'png', ...callbacks
+      canvas, destWidth: WIDTH * SCALE, destHeight: HEIGHT * SCALE, fileType: 'png', ...callbacks
     }), result => finish(null, result), error => finish(imageError('图片导出失败，请重试', 'export', error)));
   });
 }
@@ -359,12 +410,12 @@ async function generateDailyPoster(page, data, wxApi = wx) {
     ]);
     checkCurrent(page);
     try {
-      canvas.width = WIDTH * 2;
-      canvas.height = HEIGHT * 2;
+      canvas.width = WIDTH * SCALE;
+      canvas.height = HEIGHT * SCALE;
       const ctx = canvas.getContext('2d');
       if (!ctx) throw new Error('CanvasRenderingContext2D is unavailable');
-      ctx.scale(2, 2);
-      drawDailyPoster(drawingContext(ctx), snapshot, { main, avatar, qr });
+      ctx.scale(SCALE, SCALE);
+      drawDailyPoster(ctx, snapshot, { main, avatar, qr });
     } catch (error) { throw imageError('图片绘制失败，请重试', 'draw', error); }
     const path = await exportImage(canvas, wxApi);
     checkCurrent(page);

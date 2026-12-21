@@ -2,6 +2,7 @@
 // Existing records, monthly/cumulative statistics and pending uploads keep their original scope.
 const STORAGE_PREFIX = 'practice_entry_preferences_v1';
 const RECORD_VISIBILITY_PREFIX = 'practice_records_visible_v1';
+const LAUNCH_TAB_PREFIX = 'launch_tab_v1';
 const PRACTICES = Object.freeze([
   { type: 'sitting', name: '静坐觉察', unit: '分钟' },
   { type: 'walking', name: '走路觉察', unit: '分钟' },
@@ -56,5 +57,19 @@ function saveRecordsVisible(visible) {
   return value;
 }
 
+function getLaunchSettings() {
+  const recordsVisible = getRecordsVisible();
+  const saved = wx.getStorageSync(currentAccountKey(LAUNCH_TAB_PREFIX));
+  // 隐藏记录时只改变实际打开的页面，重新显示后沿用原选择。
+  return { recordsVisible, launchTab: recordsVisible && saved === 'records' ? 'records' : 'sitting' };
+}
+
+function saveLaunchTab(tab) {
+  if (tab !== 'sitting' && !(tab === 'records' && getRecordsVisible())) {
+    throw new Error('该页面暂不可用');
+  }
+  wx.setStorageSync(currentAccountKey(LAUNCH_TAB_PREFIX), tab);
+}
+
 module.exports = { PRACTICES, getVisiblePractices, getHiddenTypes, saveHiddenTypes, currentAccountKey,
-  getRecordsVisible, saveRecordsVisible };
+  getRecordsVisible, saveRecordsVisible, getLaunchSettings, saveLaunchTab };

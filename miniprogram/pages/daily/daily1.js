@@ -37,6 +37,23 @@ function readSharedQuote(value) {
   catch (_) { return shareQuote(value); }
 }
 
+// 短金句在标点处分行。只调整页面展示，分享链接和海报仍使用原文。
+function cardQuote(wisdomQuote) {
+  const length = wisdomQuote.length;
+  let split = 0;
+  // 牌下每行约可排 19 个汉字，两行都能放下时选最靠近中间的停顿。
+  if (length > 19 && length <= 38 && /^[\u3400-\u9fff，。！？；、]+$/.test(wisdomQuote)) {
+    const min = Math.max(length - 19, Math.ceil(length / 3));
+    for (let i = min; i <= length - min; i++) {
+      if (/[，。！？；]/.test(wisdomQuote[i - 1]) && Math.abs(i - length / 2) < Math.abs(split - length / 2)) {
+        split = i;
+      }
+    }
+  }
+  const displayQuote = split ? wisdomQuote.slice(0, split) + '\n' + wisdomQuote.slice(split) : '';
+  return { wisdomQuote, displayQuote };
+}
+
 Page({
   data: {
     wisdomQuote: dailyWisdom.DEFAULT_QUOTE,
@@ -59,7 +76,7 @@ Page({
       this._sharedQuote = readSharedQuote(options.quote);
       this._sharedImageKey = dailyCardImage.normalizeImageKey(options.card);
       this.setData({ session: dailyShareSession.readSession(options) });
-      if (this._sharedQuote) this.setData({ wisdomQuote: this._sharedQuote });
+      if (this._sharedQuote) this.setData(cardQuote(this._sharedQuote));
     }
     if (typeof wx.showShareMenu === 'function') {
       wx.showShareMenu({ menus: ['shareAppMessage', 'shareTimeline'], fail() {} });
@@ -91,7 +108,7 @@ Page({
     if (this._stopWisdomWatch) this._stopWisdomWatch();
     if (!this.data.isSharedView) {
       this._stopWisdomWatch = dailyWisdom.watchDailyWisdom(({ content }) => {
-        this.setData({ wisdomQuote: content });
+        this.setData(cardQuote(content));
         this.prepareShareCover();
       });
     }

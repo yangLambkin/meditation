@@ -428,7 +428,7 @@ Page({
           wx.removeStorageSync('homeBackfillIntent');
         }
       } catch (_) {}
-      if (this.isCurrent(generation)) wx.showToast({ title: '暂时无法打开首页，请重试', icon: 'none' });
+      if (this.isCurrent(generation)) wx.showToast({ title: '暂时无法打开静坐页，请重试', icon: 'none' });
     };
     try {
       wx.setStorageSync('homeBackfillIntent', intent);

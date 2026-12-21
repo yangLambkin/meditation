@@ -1,8 +1,0 @@
-{
-  "navigationBarTitleText": "自定义功课记录",
-  "backgroundColor": "#f8fafc",
-  "enablePullDownRefresh": true,
-  "usingComponents": {
-    "custom-record-form": "/components/custom-record-form/custom-record-form"
-  }
-}

@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { createPage } = require('./helpers/practicePage');
 
 const miniprogramPath = path.join(__dirname, '../miniprogram');
 const plain = value => JSON.parse(JSON.stringify(value));
@@ -22,6 +23,7 @@ function harness({ recordsVisible = true, custom } = {}) {
       if (writeFailures.has(key)) throw writeFailures.get(key);
       storage.set(key, structuredClone(value));
     },
+    removeStorageSync(key) { storage.delete(key); },
     showToast: value => calls.toast.push(value),
     navigateTo: value => calls.navigateTo.push(value),
     switchTab: value => calls.switchTab.push(value)
@@ -82,7 +84,6 @@ function harness({ recordsVisible = true, custom } = {}) {
     changeAccount(openid) { if (openid === undefined) storage.delete('userOpenId'); else storage.set('userOpenId', openid); } };
 }
 
-const customUrl = '/subpackages/custom/pages/practices/practices';
 const select = (page, type) => page.selectPracticeEntry({ detail: { type } });
 function open(h, pageName) {
   const page = h.loadPage(pageName);
@@ -90,6 +91,24 @@ function open(h, pageName) {
   else page.choosePractice();
   return page;
 }
+
+test('the records page and both pickers have one shared My Practices entry, including the empty state', () => {
+  const template = file => fs.readFileSync(path.join(miniprogramPath, file + '.wxml'), 'utf8');
+  const home = template('pages/practices/practices');
+  const picker = template('components/practice-picker/practice-picker');
+  const entry = template('templates/practiceEntryPicker');
+  const filters = template('pages/practices/practiceDialogs');
+  const links = home.match(/<navigator\b[^>]*>\s*<text>我的功课<\/text>/g) || [];
+  assert.equal(links.length, 1);
+  assert.ok(links[0].includes(`url="${SETTINGS_URL}"`));
+  assert.doesNotMatch(links[0], /wx:if|wx:elif/);
+  assert.doesNotMatch(home, /bindtap="openPracticeSettings"|\/subpackages\/custom/);
+  assert.equal((picker.match(/class="practice-picker-settings"/g) || []).length, 1);
+  assert.match(picker, /bindtap="onSettings">\s*<text>我的功课<\/text>/);
+  assert.match(entry, /bindsettings="openEntrySettings"/);
+  assert.match(filters, /bindsettings="openPracticeSettings"/);
+  assert.doesNotMatch(entry, /bindcustom=/);
+});
 
 for (const pageName of ['index', 'practices', 'practiceHistory']) {
   test(`${pageName}: every visible practice opens the corresponding form from the scrollable picker`, () => {
@@ -108,17 +127,13 @@ for (const pageName of ['index', 'practices', 'practiceHistory']) {
     }
   });
 
-  test(`${pageName}: personal practices and settings remain reachable when all system entries are hidden`, () => {
+  test(`${pageName}: My Practices remains reachable when all entries are hidden`, () => {
     const h = harness();
     h.preferences.saveHiddenTypes(h.preferences.PRACTICES.map(item => item.type));
-    const custom = open(h, pageName);
-    assert.deepEqual(plain(custom.data.entryOptions), []);
-    custom.openCustomPracticeEntry();
-    assert.equal(h.calls.navigateTo.at(-1).url, customUrl);
-    assert.equal(custom.data.showEntryPicker, false);
     const settings = open(h, pageName);
+    assert.deepEqual(plain(settings.data.entryOptions), []);
     settings.openEntrySettings();
-    assert.equal(h.calls.navigateTo.at(-1).url, SETTINGS_URL);
+    assert.deepEqual(plain(h.calls.navigateTo), [{ url: SETTINGS_URL }]);
     assert.equal(settings.data.showEntryPicker, false);
   });
 
@@ -136,7 +151,7 @@ for (const pageName of ['index', 'practices', 'practiceHistory']) {
     assert.match(h.calls.toast.at(-1).title, /账号已变化/);
     stale = open(h, pageName);
     h.changeAccount(undefined);
-    stale.openCustomPracticeEntry();
+    stale.openEntrySettings();
     const closed = open(h, pageName);
     closed.closeEntryPicker();
     closed.openEntrySettings();
@@ -148,7 +163,7 @@ for (const pageName of ['index', 'practices', 'practiceHistory']) {
   });
 }
 
-test('unreadable account and failed home entry storage show a retry hint', () => {
+test('unreadable account, failed home entry storage and failed navigation show a retry hint', () => {
   const h = harness();
   h.readFailures.set('userOpenId', new Error('账号存储不可用'));
   const page = open(h, 'practices');
@@ -159,6 +174,11 @@ test('unreadable account and failed home entry storage show a retry hint', () =>
   select(open(h, 'index'), 'observation');
   assert.match(h.calls.toast.at(-1).title, /重试/);
   assert.deepEqual(h.calls.switchTab, []);
+  h.writeFailures.clear();
+  select(open(h, 'index'), 'walking');
+  h.calls.switchTab.at(-1).fail();
+  assert.equal(h.storage.has('practiceRecordEntry'), false);
+  assert.match(h.calls.toast.at(-1).title, /重试/);
 });
 
 test('the home entry respects the current record visibility preference', () => {
@@ -171,7 +191,71 @@ test('the home entry respects the current record visibility preference', () => {
   assert.equal(page.data.showEntryPicker, false);
 });
 
-test('personal options open their own entry form and late queries cannot repopulate a closed picker', async () => {
+test('home opens count and journal forms once on the records tab, even while it refreshes', async () => {
+  const practices = [{ id: 7, name: '诵读', unit: '遍', mode: 'count' }, { id: 8, name: '日记', unit: null, mode: 'journal' }];
+  const records = createPage({ screen: 'home', customList: () => practices });
+  records.customApi.recentEntries = async () => [];
+  const owner = records.customApi.getOwner();
+  const h = harness({ custom: records.customApi });
+  h.changeAccount(owner.openid);
+  for (const practice of practices) {
+    const index = open(h, 'index');
+    await new Promise(resolve => setImmediate(resolve));
+    select(index, 'custom-' + practice.id);
+    assert.equal(index.data.showEntryPicker, false);
+    assert.ok(!index.data.recordContext);
+    assert.equal(h.calls.switchTab.at(-1).url, '/pages/practices/practices');
+    records.storage.practiceRecordEntry = h.storage.get('practiceRecordEntry');
+    records.page.onShow();
+    assert.deepEqual(plain(records.page.data.recordContext), { owner, practice });
+    assert.equal(records.page.data.showForm, false);
+    assert.equal(records.storage.practiceRecordEntry, undefined);
+    if (practice.mode === 'count') {
+      records.customApi.recentEntries = async (_, id) => id === practice.id
+        ? [{ id: 1, amount: 3, occurredAt: '2026-10-31 10:00:00', displayDate: records.page.data.displayToday }] : [];
+      await records.page.onRecordSaved();
+      assert.equal(records.page.data.homeCards.find(card => card.practiceId === practice.id).value, 3);
+      assert.equal(records.page.data.recentRecords[0].practiceId, practice.id);
+    } else records.page.closeRecordForm();
+    assert.equal(records.page.data.recordContext, null);
+    records.page.onHide();
+    records.page.onShow();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(records.page.data.recordContext, null);
+    records.page.onHide();
+  }
+  assert.equal(h.calls.switchTab.length, 2);
+});
+
+test('the records tab discards shortcuts for changed bindings or hidden practices and preserves an open draft', async () => {
+  const { page, storage, calls, customApi } = createPage({ screen: 'home',
+    customList: () => [{ id: 7, name: '诵读', unit: '遍', recordCount: 0 }] });
+  const owner = customApi.getOwner();
+  await customApi.list(owner, 'active');
+  storage.practiceRecordEntry = { owner: { ...owner, bindingVersion: 'old' }, practiceId: 7 };
+  page.onShow();
+  assert.equal(page.data.recordContext, null);
+  assert.match(calls.toast.at(-1).title, /绑定已变化/);
+  page.onHide();
+  storage.practiceRecordEntry = { owner, practiceId: 7 };
+  customApi.setPracticeVisible(owner, 7, false);
+  page.onShow();
+  assert.equal(page.data.recordContext, null);
+  assert.equal(storage.practiceRecordEntry, undefined);
+  page.openForm('walking');
+  page.onFormValue({ detail: { value: '15' } });
+  page.onHide();
+  customApi.setPracticeVisible(owner, 7, true);
+  storage.practiceRecordEntry = { owner, practiceId: 7 };
+  page.onShow();
+  assert.equal(page.data.recordContext, null);
+  assert.equal(page.data.showForm, true);
+  assert.equal(page.data.formValue, '15');
+  assert.equal(storage.practiceRecordEntry, undefined);
+  page.onHide();
+});
+
+test('personal options open locally on records, and stale or closed pickers cannot open a form or navigate', async () => {
   let finish;
   let owner = { openid: 'owner-a', studentNumber: 'BJ1', bindingVersion: 'v1' };
   const h = harness({ custom: { getOwner: () => owner, sameOwner: (a, b) => a === b,
@@ -181,7 +265,7 @@ test('personal options open their own entry form and late queries cannot repopul
       return new Promise(resolve => { finish = resolve; });
     } } });
   const result = [{ id: 7, name: '诵读', unit: '遍' }, { id: 9, name: '旧功课', archivedAt: '2026-01-01' }];
-  const page = open(h, 'index');
+  const page = open(h, 'practices');
   assert.equal(page.data.showEntryPicker, true);
   assert.equal(page.data.entryLoading, true);
   assert.deepEqual(plain(page.data.entryOptions), []);
@@ -214,6 +298,7 @@ test('personal options open their own entry form and late queries cannot repopul
   select(stale, 'custom-7');
   assert.ok(!stale.data.recordContext);
   assert.equal(h.calls.navigateTo.length, 0);
+  assert.equal(h.calls.switchTab.length, 0);
   const closed = open(h, 'practices');
   closed.closeEntryPicker();
   finish(result);

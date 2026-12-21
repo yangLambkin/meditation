@@ -8,6 +8,8 @@ const cloudApi = require('./cloudApi.js');
 const inFlight = new Map();
 const definitionLists = new Map();
 const TODAY_VALUES_PREFIX = 'custom_practice_today_v1';
+const HISTORY_CACHE_MS = 30000;
+const HISTORY_TEXT_LIMIT = 256 * 1024;
 
 function storageKey(owner, prefix = 'custom_practice_pending_v1') {
   assertOwner(owner);
@@ -118,11 +120,20 @@ function storeTodayValues(key, snapshot) {
   }
 }
 
-// Pages can outlive a write in the custom subpackage. Their recent records
+// Pages can outlive a write on another page. Their recent records
 // are reusable only while both the binding and this practice are unchanged.
 function getEntriesRevision(owner, practiceId) {
   const cache = definitionList(owner);
   return cache.bindingRevision + (cache.entryRevisions.get(practiceId) || 0);
+}
+
+// Hand the history page the complete calendar months the records tab just
+// fetched. Never infer month coverage from the persisted three-day preview.
+function getHistorySnapshot(owner) {
+  const cache = definitionList(owner);
+  if (cache.snapshot && Date.now() >= cache.snapshot.expiresAt) cache.snapshot = null;
+  if (cache.request) return null;
+  return cache.snapshot;
 }
 
 // Replace the previous contribution, including edits across the 02:00 cutoff.
@@ -161,6 +172,7 @@ function updateTodayValues(owner, practiceId, created) {
 function invalidateLists(owner, { entryPracticeId, created, bindingError } = {}) {
   const cache = definitionList(owner);
   cache.request = null;
+  cache.snapshot = null;
   cache.bindingError = bindingError;
   if (entryPracticeId) {
     loadStoredList(cache);
@@ -220,6 +232,7 @@ async function request(owner, operation) {
 function readDefinitions(owner, refresh) {
   const cache = definitionList(owner);
   if (!refresh && cache.request) return cache.request;
+  cache.snapshot = null;
   const work = request(owner, { action: 'list', query: { status: 'all' } }).then(practices => {
     if (cache.request !== work) {
       if (cache.bindingError) throw cache.bindingError;
@@ -230,6 +243,8 @@ function readDefinitions(owner, refresh) {
     cache.active = active;
     cache.practices = practices.map(managementDefinition);
     cache.bindingError = null;
+    cache.snapshot = { definitions: practices, months: new Map(), textSize: 0,
+      expiresAt: Date.now() + HISTORY_CACHE_MS };
     try { wx.setStorageSync(cache.key, { practices: cache.practices }); } catch (_) {}
     return practices;
   }, error => {
@@ -289,12 +304,20 @@ function entries(owner, practiceId, query) {
 async function recentEntries(owner, practiceId, startDate, endDate, calendarDate) {
   const records = [];
   const seen = new Set();
+  const snapshot = getHistorySnapshot(owner);
   // The three-day window can cross a month boundary. The API returns each
   // calendar month's newest entries first, including the next day's 00:00–02:00.
   const months = new Set([calendarDate.slice(0, 7), startDate.slice(0, 7)]);
   for (const month of months) {
     for (let page = 1; ; page++) {
       const result = await entries(owner, practiceId, { month, page, pageSize: 100 });
+      if (snapshot && page === 1 && result.records.length === result.total && snapshot === getHistorySnapshot(owner)) {
+        const size = result.records.reduce((n, row) => n + (row.body || '').length, 0);
+        if (snapshot.textSize + size <= HISTORY_TEXT_LIMIT) {
+          snapshot.months.set(practiceId + ':' + month, result.records);
+          snapshot.textSize += size;
+        }
+      }
       for (const record of result.records) {
         const displayDate = getRecordDisplayDate(record);
         if (displayDate < startDate) return records;
@@ -367,4 +390,4 @@ async function save(owner, { action, practiceId, entryId, payload }, onQueued) {
 }
 
 module.exports = { getOwner: auth.getOwner, sameOwner, list, managementDefinition, getCachedPractices, getCachedActivePractices, getCachedTodayValues, cacheTodayValues, getHiddenIds, setPracticeVisible, getVisibleEntries, entryOption,
-  entries, recentEntries, getEntriesRevision, mergeRecentEntry, invalidateBinding, pending, save, retry };
+  entries, recentEntries, getEntriesRevision, getHistorySnapshot, mergeRecentEntry, invalidateBinding, pending, save, retry };

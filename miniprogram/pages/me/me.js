@@ -1005,7 +1005,7 @@ Page({
       const uploadSummary = checkinManager.getPendingSyncSummary({ date: recordDate });
       if (uploadSummary.total > 0) {
         throw new Error(uploadSummary.pending > 0
-          ? `仍有 ${uploadSummary.pending} 条记录仅保存在本机，请到首页点击“手动上传”，再同步必经`
+          ? `仍有 ${uploadSummary.pending} 条记录仅保存在本机，请到「静坐」页点击「重试上传」，再同步必经`
           : '当天记录正在上传，请稍后重试');
       }
       const option = this.getBijingSyncDateOptions().find(option => option.date === recordDate);

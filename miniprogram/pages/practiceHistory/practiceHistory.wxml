@@ -15,7 +15,6 @@
       <text class="page-title">功课记录</text>
       <text wx:if="{{enabled}}" class="caption">{{view === 'stats' && calendarDayCount ? '累计天数按北京时间自然日统计' : '每日按北京时间 02:00 至次日 02:00 统计'}}</text>
     </view>
-    <navigator wx:if="{{enabled}}" url="/subpackages/custom/pages/practices/practices" class="history-entry">我的自定义功课 ›</navigator>
   </view>
 
   <view wx:if="{{!enabled}}" class="state-card">

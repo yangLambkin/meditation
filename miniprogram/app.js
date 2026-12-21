@@ -2,7 +2,10 @@
 const checkinManager = require('./utils/checkin.js');
 
 App({
-  onLaunch: function () {
+  onLaunch: function ({ path = '', query, scene } = {}) {
+    // 只在普通冷启动时应用偏好。保留带参数的入口和好友、群聊、朋友圈分享的目标页。
+    this._launchTabPending = (!path || path.replace(/^\//, '') === 'pages/index/index') &&
+      !Object.keys(query || {}).length && ![1007, 1008, 1044, 1154].includes(scene);
     this._timerForeground = true;
     if (!wx.cloud) {
       console.error("请使用 2.2.3 或以上的基础库以使用云能力");
@@ -25,6 +28,16 @@ App({
     
     // 设置音频选项，解决iOS静音模式下无声音问题
     this.setAudioOptions();
+  },
+
+  takeLaunchTab() {
+    if (!this._launchTabPending) return 'sitting';
+    this._launchTabPending = false;
+    try {
+      return require('./utils/practicePreferences.js').getLaunchSettings().launchTab;
+    } catch (_) {
+      return 'sitting';
+    }
   },
 
   onShow() {

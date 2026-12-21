@@ -1,27 +1,52 @@
 <view class="settings-page">
   <text class="settings-title">偏好设置</text>
 
-  <view class="settings-card">
-    <view class="settings-row" hover-class="settings-row-hover" bindtap="goToPracticeSettings" aria-role="button" aria-label="记录设置，记录入口与常用功课">
-      <view class="settings-icon-wrap">
-        <image class="settings-icon" src="/images/icons/setting.svg" mode="aspectFit" />
-      </view>
-      <view class="settings-copy">
-        <text class="settings-label">记录设置</text>
-        <text class="settings-description">记录入口与常用功课</text>
-      </view>
-      <image class="settings-chevron" src="/images/icons/chevron-right.svg" mode="aspectFit" />
+  <view class="settings-card launch-card">
+    <text class="settings-label">默认打开页面</text>
+    <text wx:if="{{readError}}" class="settings-description" aria-role="alert">暂时无法读取设置，请稍后重试。</text>
+    <text wx:else class="settings-description">{{recordsVisible ? '下次启动小程序时生效' : '「记录」已隐藏，可在「我的功课」中开启'}}</text>
+    <view class="launch-options">
+      <button class="launch-option {{launchTab === 'sitting' ? 'selected' : ''}}" data-tab="sitting" bindtap="selectLaunchTab" disabled="{{readError}}" aria-pressed="{{launchTab === 'sitting'}}">
+        <image class="settings-icon" src="{{launchTab === 'sitting' ? '/images/icons/sitting-active.png' : '/images/icons/sitting.png'}}" mode="aspectFit" />
+        静坐
+      </button>
+      <button class="launch-option {{launchTab === 'records' ? 'selected' : ''}}" data-tab="records" bindtap="selectLaunchTab" disabled="{{!recordsVisible}}" aria-pressed="{{launchTab === 'records'}}">
+        <image class="settings-icon" src="{{launchTab === 'records' ? '/images/icons/practice-records-active.png' : '/images/icons/practice-records.png'}}" mode="aspectFit" />
+        记录
+      </button>
     </view>
-    <navigator class="settings-row" hover-class="settings-row-hover" url="/subpackages/custom/pages/practices/practices">
+  </view>
+
+  <view class="settings-card cue-card">
+    <text class="settings-label">静坐觉察</text>
+    <text wx:if="{{cueReadError}}" class="settings-description" aria-role="alert">暂时无法读取铃声设置，请稍后重试。</text>
+    <view wx:for="{{cueRows}}" wx:key="stage" class="cue-row">
+      <picker class="cue-picker" mode="selector" range="{{item.options}}" value="{{item.index}}"
+        data-stage="{{item.stage}}" bindchange="selectCue" aria-label="{{item.label + '，' + item.options[item.index]}}">
+        <view class="cue-choice" hover-class="settings-row-hover">
+          <text>{{item.label}}</text>
+          <text class="cue-value">{{item.options[item.index]}}</text>
+          <image class="settings-chevron" src="/images/icons/chevron-right.svg" mode="aspectFit" />
+        </view>
+      </picker>
+      <button class="cue-preview" data-stage="{{item.stage}}" bindtap="previewCue"
+        aria-label="{{(previewStage === item.stage ? '停止' : '') + item.previewLabel + item.label}}">
+        {{previewStage === item.stage ? '停止' : item.previewLabel}}
+      </button>
+    </view>
+  </view>
+
+  <view class="settings-card">
+    <view class="settings-row" hover-class="settings-row-hover" bindtap="goToPracticeSettings" aria-role="button" aria-label="我的功课，管理记录入口、系统功课和自定义功课">
       <view class="settings-icon-wrap">
         <image class="settings-icon" src="/images/icons/practice-records-active.svg" mode="aspectFit" />
       </view>
       <view class="settings-copy">
-        <text class="settings-label">自定义功课</text>
-        <text class="settings-description">新建、归档，选择在记录页显示的功课</text>
+        <text class="settings-label">我的功课</text>
+        <text class="settings-description">管理记录入口、系统功课和自定义功课</text>
       </view>
       <image class="settings-chevron" src="/images/icons/chevron-right.svg" mode="aspectFit" />
-    </navigator>
+    </view>
   </view>
 </view>
 <student-binding-reminder />

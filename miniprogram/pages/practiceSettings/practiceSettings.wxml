@@ -1,40 +1,85 @@
-<view class="settings-page">
-  <text class="settings-title">记录设置</text>
-  <text class="settings-subtitle">管理记录入口，选择常用的功课。</text>
-
-  <view wx:if="{{entries.length}}" class="settings-card">
-    <view class="entry-row visibility-row">
-      <view class="entry-copy">
-        <text class="entry-name">显示记录</text>
-        <text class="entry-description">显示底部「记录」和首页「记录功课」入口。静坐记录的保存与同步不受影响。</text>
-      </view>
-      <switch color="#b29764" checked="{{recordsVisible}}" bindchange="onRecordVisibilityChange" aria-label="显示记录" />
-    </view>
-  </view>
-  <text wx:if="{{entries.length && !recordsVisible}}" class="settings-hint">记录入口已隐藏，以下功课选择会保留，重新开启后继续使用。</text>
-
-  <navigator class="settings-card custom-settings-entry" url="/subpackages/custom/pages/practices/practices">
-    <view class="entry-copy">
-      <text class="entry-name">我的自定义功课</text>
-      <text class="entry-description">新建、归档，选择在记录页显示的功课。</text>
-    </view>
-    <image class="entry-chevron" src="/images/icons/chevron-right.svg" mode="aspectFit" aria-hidden="true" />
-  </navigator>
-
-  <view wx:if="{{entries.length}}" class="settings-card">
-    <view class="settings-card-heading"><text>系统功课</text><text class="settings-count">已显示 {{visibleCount}} / {{entries.length}}</text></view>
-    <view class="entry-row" wx:for="{{entries}}" wx:key="type">
+<template name="practice-row">
+  <view class="practice-row">
+    <view class="entry-row">
       <text class="entry-name">{{item.name}}</text>
-      <switch color="#b29764" checked="{{item.visible}}" data-type="{{item.type}}" bindchange="onEntryChange" aria-label="{{'显示' + item.name + '入口'}}" />
+      <text class="entry-unit">{{item.mode === 'journal' ? '文字记录' : item.unit}}</text>
+      <text wx:if="{{item.archivedAt}}" class="archive-tag">已归档</text>
+      <switch wx:elif="{{item.id}}" color="#b29764" checked="{{item.showInRecords}}" disabled="{{busy}}" data-id="{{item.id}}" bindchange="onVisibilityChange" aria-label="{{'显示' + item.name + '入口'}}" />
+      <switch wx:else color="#b29764" checked="{{item.visible}}" data-type="{{item.type}}" bindchange="onEntryChange" aria-label="{{'显示' + item.name + '入口'}}" />
+    </view>
+    <view wx:if="{{managing && item.id}}" class="row-actions">
+      <button wx:if="{{!item.archivedAt}}" class="link" data-id="{{item.id}}" bindtap="recordPractice" disabled="{{blocked}}" aria-label="{{'记录' + item.name}}">记录</button>
+      <button class="link" data-id="{{item.id}}" bindtap="openEditor" disabled="{{blocked}}" aria-label="{{'编辑' + item.name}}">编辑</button>
+      <button class="link" data-id="{{item.id}}" bindtap="toggleArchive" disabled="{{blocked}}" aria-label="{{(item.archivedAt ? '恢复' : '归档') + item.name}}">{{item.archivedAt ? '恢复' : '归档'}}</button>
     </view>
   </view>
-  <view wx:if="{{error}}" class="settings-error"><text>{{error}}</text><button wx:if="{{!entries.length}}" size="mini" class="retry-button" bindtap="loadPreferences">重新读取</button></view>
+</template>
 
-  <block wx:if="{{entries.length}}">
-    <text class="settings-hint">关闭后，会从功课录入选项、类型筛选及当日统计中隐藏。已有记录、月度及累计统计仍可在「全部功课」中查看。</text>
-    <text wx:if="{{!visibleCount}}" class="settings-empty-hint">系统功课已全部隐藏，可随时重新开启。</text>
-    <button class="restore-button {{!hiddenCount ? 'restore-disabled' : ''}}" bindtap="restoreAll" disabled="{{!hiddenCount}}">显示全部系统功课</button>
-    <text class="settings-footnote">修改后立即生效，设置按账号保存在当前设备。</text>
+<view class="settings-page">
+  <block wx:if="{{!editing}}">
+    <view wx:if="{{entries.length}}" class="settings-card">
+      <view class="entry-row visibility-row">
+        <view class="entry-copy">
+          <text class="entry-name">显示记录</text>
+          <text class="entry-description">{{recordsVisible ? '显示底部「记录」和「静坐」页的「记录功课」按钮' : '入口已隐藏，功课选择会保留。静坐仍可正常保存和同步。'}}</text>
+        </view>
+        <switch color="#b29764" checked="{{recordsVisible}}" bindchange="onRecordVisibilityChange" aria-label="显示记录" />
+      </view>
+    </view>
+    <view wx:if="{{error}}" class="notice" aria-role="alert">
+      <text>{{error}}</text>
+      <button wx:if="{{!entries.length}}" class="link" bindtap="loadPreferences">重新读取</button>
+    </view>
+    <view class="section-heading">
+      <text class="section-title">自定义功课</text>
+      <text wx:if="{{activeCount}}" class="settings-count">已显示 {{customVisibleCount}} / {{activeCount}}</text>
+      <button wx:if="{{bound && practices.length}}" class="link" bindtap="toggleManagement" disabled="{{busy}}" aria-expanded="{{managing}}" aria-label="{{managing ? '完成管理' : '管理自定义功课'}}">{{managing ? '完成' : '管理'}}</button>
+      <button wx:if="{{bound && !managing}}" class="create-button" bindtap="openEditor" disabled="{{busy || pendingAction || pendingReadFailed}}" aria-label="新建自定义功课">
+        <view class="add-icon" aria-hidden="true"></view>新建
+      </button>
+    </view>
+  </block>
+  <text wx:else class="section-title editor-title">{{editId ? '编辑功课' : '新建功课'}}</text>
+
+  <view wx:if="{{bound && pendingAction}}" class="notice">
+    <text>「{{pendingAction}}」的结果尚未确认。</text>
+    <button class="link" bindtap="retryPending" disabled="{{busy}}" loading="{{busy}}">重试原操作</button>
+  </view>
+  <view wx:if="{{readError || pendingReadFailed}}" class="notice" aria-role="alert">
+    <text>{{readError || '暂时无法读取本机待确认操作'}}</text>
+    <button class="link" bindtap="reload">重新读取</button>
+  </view>
+  <view wx:if="{{writeError}}" class="notice" aria-role="alert">{{writeError}}</view>
+
+  <block wx:if="{{editing}}">
+    <include src="practiceEditor.wxml" />
+  </block>
+  <block wx:else>
+    <view wx:if="{{!bound && !readError && !loading}}" class="settings-card empty-row">
+      <text>绑定学号后即可管理自定义功课。</text>
+      <button class="link" bindtap="goBind">前往「我」</button>
+    </view>
+    <view wx:elif="{{practices.length}}" class="settings-card">
+      <template is="practice-row" wx:for="{{practices}}" wx:key="id" data="{{item: item, managing: managing, busy: busy, blocked: busy || pendingAction || pendingReadFailed}}" />
+    </view>
+    <view wx:elif="{{!readError}}" class="settings-card empty-row">
+      <text>{{listLoaded ? '还没有自定义功课，可以新建计数或文字记录。' : '正在读取自定义功课…'}}</text>
+    </view>
+
+    <block wx:if="{{entries.length}}">
+      <view class="section-heading">
+        <text class="section-title">系统功课</text>
+        <text class="settings-count">已显示 {{visibleCount}} / {{entries.length}}</text>
+        <button wx:if="{{hiddenCount}}" class="link" bindtap="restoreAll" aria-label="显示全部系统功课">全部显示</button>
+      </view>
+      <view class="settings-card">
+        <template is="practice-row" wx:for="{{entries}}" wx:key="type" data="{{item: item}}" />
+      </view>
+    </block>
+    <text class="settings-hint">关闭后，功课将从录入选项、筛选和当日统计中隐藏。历史记录可在「明细与统计 → 全部功课」查看。</text>
+    <text class="settings-footnote">显示设置按账号保存在本机</text>
   </block>
 </view>
-<student-binding-reminder />
+<custom-record-form wx:if="{{recordContext}}" context="{{recordContext}}" bindclose="closeRecordForm"
+  bindsaved="onRecordSaved" bindinvalidbinding="onRecordInvalidBinding" />
+<student-binding-reminder verify="{{!bound && !!readError}}" bind:bindingchange="currentOwner" />

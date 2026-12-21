@@ -32,12 +32,11 @@
       </view>
       <view wx:elif="{{!hasPracticeOptions}}" class="practice-picker-empty">
         <text class="practice-picker-empty-title">暂无可选的单项功课</text>
-        <text class="practice-picker-empty-hint">在下方管理入口，开启常用功课后即可选择。</text>
+        <text class="practice-picker-empty-hint">可在「我的功课」中开启或新建功课。</text>
       </view>
     </scroll-view>
     <view class="practice-picker-footer" catchtouchmove="preventTouchMove">
-      <button wx:if="{{entry}}" class="practice-picker-settings" hover-class="practice-picker-settings-hover" bindtap="onCustom"><text>我的功课</text><view class="practice-picker-settings-arrow" aria-hidden="true"></view></button>
-      <button class="practice-picker-settings" hover-class="practice-picker-settings-hover" bindtap="onSettings"><text>管理功课入口</text><view class="practice-picker-settings-arrow" aria-hidden="true"></view></button>
+      <button class="practice-picker-settings" hover-class="practice-picker-settings-hover" bindtap="onSettings"><text>我的功课</text><view class="practice-picker-settings-arrow" aria-hidden="true"></view></button>
     </view>
   </view>
 </view>

@@ -135,7 +135,7 @@ test('a timeout locks the submitted draft and a double tap cannot duplicate the 
 test('a different pending operation or a replaced request cannot be sent from this editor', async () => {
   const other = form({ owner, practice }, pending);
   assert.equal(other.component.data.formBlocked, true);
-  assert.match(other.component.data.formError, /我的自定义功课/);
+  assert.match(other.component.data.formError, /我的功课/);
   await other.component.saveForm();
   assert.deepEqual(other.state.writes, []);
   other.component.closeForm();

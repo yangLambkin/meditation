@@ -21,11 +21,6 @@
   ],
   "subPackages": [
     {
-      "root": "subpackages/custom",
-      "name": "custom",
-      "pages": ["pages/practices/practices", "pages/entries/entries", "pages/statistics/statistics"]
-    },
-    {
       "root": "subpackages/team",
       "name": "team",
       "pages": [
@@ -37,11 +32,6 @@
       ]
     }
   ],
-  "preloadRule": {
-    "pages/practices/practices": { "network": "all", "packages": ["custom"] },
-    "pages/practiceSettings/practiceSettings": { "network": "all", "packages": ["custom"] },
-    "pages/practiceHistory/practiceHistory": { "network": "all", "packages": ["custom"] }
-  },
   "window": {
     "backgroundColor": "#F6F6F6",
     "backgroundTextStyle": "light",
@@ -58,9 +48,9 @@
     "list": [
       {
         "pagePath": "pages/index/index",
-        "text": "首页",
-        "iconPath": "/images/icons/home.png",
-        "selectedIconPath": "/images/icons/home-active.png"
+        "text": "静坐",
+        "iconPath": "/images/icons/sitting.png",
+        "selectedIconPath": "/images/icons/sitting-active.png"
       },
       {
         "pagePath": "pages/timer/timer",

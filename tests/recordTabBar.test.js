@@ -12,8 +12,8 @@ const TEAM = 'pages/team/team';
 const ME = 'pages/me/me';
 const SETTINGS = 'pages/practiceSettings/practiceSettings';
 const TAB_ROUTES = [HOME, TIMER, RECORDS, TEAM, ME];
-const HIDDEN_NAMES = ['首页', '计时', '团队', '我'];
-const VISIBLE_NAMES = ['首页', '计时', '记录', '团队', '我'];
+const HIDDEN_NAMES = ['静坐', '计时', '团队', '我'];
+const VISIBLE_NAMES = ['静坐', '计时', '记录', '团队', '我'];
 const plain = value => JSON.parse(JSON.stringify(value));
 const tap = pagePath => ({ currentTarget: { dataset: { pagePath } } });
 

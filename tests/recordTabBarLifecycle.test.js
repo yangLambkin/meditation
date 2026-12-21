@@ -56,7 +56,7 @@ function harness() {
   load('pages/practiceSettings/practiceSettings.js', {
     Page(value) { settingsDefinition = value; },
     require(name) {
-      if (name === '../../utils/customPracticeApi.js') return { getOwner: () => null };
+      if (name === './customPractices.js') return { data: {}, showCustomPractices() {} };
       assert.equal(name, '../../utils/practicePreferences.js');
       return preferences;
     }

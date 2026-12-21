@@ -40,13 +40,12 @@
     <text wx:elif="{{!homeCardsReady}}" class="home-stats-status">正在读取功课…</text>
     <view wx:elif="{{!customError}}" class="state-card home-no-practices">
       <text class="state-title">选择今天要做的功课</text>
-      <text class="state-message">在记录设置中开启需要的功课，就能在这里直接记录。</text>
-      <button size="mini" class="outline-button" bindtap="openPracticeSettings">选择功课</button>
+      <text class="state-message">在下方「我的功课」中开启或新建功课，就能在这里直接记录。</text>
     </view>
     <view wx:if="{{customError && !customBindingRequired}}" class="home-stats-error"><text>{{customError}}</text><button class="inline-button" bindtap="refresh">重试</button></view>
 
-    <navigator url="/subpackages/custom/pages/practices/practices" class="custom-practices-entry" hover-class="card-hover">
-      <text>我的自定义功课</text><view class="section-records-arrow" aria-hidden="true"></view>
+    <navigator url="/pages/practiceSettings/practiceSettings" class="my-practices-entry" hover-class="card-hover">
+      <text>我的功课</text><view class="section-records-arrow" aria-hidden="true"></view>
     </navigator>
 
     <view class="home-recent">
