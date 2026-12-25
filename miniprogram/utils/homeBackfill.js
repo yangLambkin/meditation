@@ -16,7 +16,7 @@ function usable(row) {
   return row && row.status === 'approved' && row.canRecord === true && row.expired !== true &&
     Date.parse(row.expiresAt) > Date.now() && dates.isDateLabel(row.startDate) && dates.isDateLabel(row.endDate) &&
     row.startDate <= row.endDate && row.endDate < dates.getBusinessDate() &&
-    row.startDate >= dates.addBusinessDays(row.endDate, -29);
+    row.startDate >= dates.addBusinessDays(row.endDate, -91);
 }
 async function call(type, data = {}) {
   const response = await cloudApi.callCloudFunction('meditationManager', { type, ...data });

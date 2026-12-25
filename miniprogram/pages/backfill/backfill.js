@@ -15,14 +15,14 @@ function timeText(value) {
 }
 function rangeHint(startDate, endDate, today = dateUtil.getBusinessDate()) {
   if (!dateUtil.isDateLabel(startDate) || !dateUtil.isDateLabel(endDate) ||
-      endDate < startDate || startDate < dateUtil.addBusinessDays(today, -30) || endDate >= today) {
+      endDate < startDate || startDate < dateUtil.addBusinessMonths(today, -3) || endDate >= today) {
     return { rangeDays: 0 };
   }
   const rangeDays = (Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`)) / dateUtil.DAY_MS + 1;
   return { rangeDays };
 }
 function dateBounds(today) {
-  const earliest = dateUtil.addBusinessDays(today, -30);
+  const earliest = dateUtil.addBusinessMonths(today, -3);
   return { maxEndDate: dateUtil.addBusinessDays(today, -1), minEndDate: earliest, minStartDate: earliest };
 }
 function present(row) {
@@ -250,11 +250,13 @@ Page({
     const { startDate, endDate } = this.data;
     const reason = this.data.reason.trim();
     const today = dateUtil.getBusinessDate();
+    const earliest = dateUtil.addBusinessMonths(today, -3);
+    const maxEnd = dateUtil.addBusinessDays(today, -1);
     let error = '';
     if (!dateUtil.isDateLabel(startDate) || !dateUtil.isDateLabel(endDate)) error = '请选择补录开始和结束日期';
-    else if (endDate < startDate || endDate > dateUtil.addBusinessDays(startDate, 29)) error = '一次申请最多连续 30 天，结束日期不能早于开始日期';
-    else if (startDate < dateUtil.addBusinessDays(today, -30) || endDate >= today) {
-      error = `可申请日期为 ${dateUtil.addBusinessDays(today, -30)} 至 ${dateUtil.addBusinessDays(today, -1)}，请选择今天之前最近 30 天内的日期`;
+    else if (endDate < startDate) error = '结束日期不能早于开始日期';
+    else if (startDate < earliest || endDate >= today) {
+      error = `可申请日期为 ${earliest} 至 ${maxEnd}，请选择今天之前最近 3 个月内的日期`;
     }
     else if (!reason || reason.length > 500) error = '请填写 1–500 字的补录原因';
     else if (this.data.activeRequest) error = '已有待审批或有效申请，请先完成现有申请';

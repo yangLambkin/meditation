@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const COLLECTION = 'backfill_requests';
 const LEASE_MS = 90000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_RANGE_DAYS = 92;
 const RETRY_DELAYS_MS = [1000, 1000, 1000];
 // 四轮上传与回查留在客户端 45 秒等待窗口内，租约仍有 90 秒保护。
 const SYNC_TIMEOUT_MS = 40000;
@@ -17,12 +18,12 @@ function dateNumber(value) {
   return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value ? timestamp : NaN;
 }
 
-// 与申请规则一致：含首尾最多 30 天，且整个区间的北京时间 02:00 业务日已结束。
+// 与申请规则一致：含首尾最多 92 天（最近 3 个自然月），且整个区间的北京时间 02:00 业务日已结束。
 // expiresAt 只限制新增补录，不影响已保存记录的重试与删除后的总量修正。
 function isApprovedSyncRange(grant, openid, timestamp) {
   if (!grant || grant.kind !== 'request' || grant.ownerOpenid !== openid || grant.status !== 'approved') return false;
   const start = dateNumber(grant.startDate), end = dateNumber(grant.endDate);
-  return Number.isFinite(start) && Number.isFinite(end) && start <= end && end - start < 30 * DAY_MS &&
+  return Number.isFinite(start) && Number.isFinite(end) && start <= end && end - start < MAX_RANGE_DAYS * DAY_MS &&
     end + DAY_MS - 6 * 3600000 <= timestamp;
 }
 

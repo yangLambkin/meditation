@@ -1120,7 +1120,7 @@ test('manual sync lists every owned approved historical range across cursor page
     manualBackfillGrant({ _id: 'rejected', status: 'rejected' }),
     manualBackfillGrant({ _id: 'lease', kind: 'sync_lock' }),
     manualBackfillGrant({ _id: 'invalid-id' }),
-    manualBackfillGrant({ _id: 'br_' + 'a'.repeat(64), startDate: '2026-08-17' }),
+    manualBackfillGrant({ _id: 'br_' + 'a'.repeat(64), startDate: '2026-06-16' }),
     manualBackfillGrant({ _id: 'br_' + 'b'.repeat(64), startDate: '2026-09-31' }),
     manualBackfillGrant({ _id: 'br_' + 'c'.repeat(64), endDate: '2026-08-17' }),
     manualBackfillGrant({ _id: 'br_' + 'd'.repeat(64), startDate: '2026-10-01', endDate: '2026-10-06' }),
@@ -1154,6 +1154,15 @@ test('backfill range listing requires login and distinguishes an absent collecti
   const unavailable = createHarness({ backfillReadError: new Error('permission denied') });
   const result = await unavailable.run({ type: 'getBackfillSyncRanges' });
   assert.equal(result.success, false); assert.equal(result.code, 'BACKFILL_RANGES_READ_FAILED');
+});
+
+test('backfill range listing accepts a full 3-calendar-month (92-day) approved grant', async () => {
+  const fullGrant = manualBackfillGrant({ startDate: '2026-06-17', endDate: '2026-09-16', recordedDates: ['2026-06-17'] });
+  const app = createHarness({ now: '2026-10-06T02:00:00Z', requests: [fullGrant] });
+  const listed = await app.run({ type: 'getBackfillSyncRanges' });
+  assert.deepEqual(listed, { success: true, data: { ranges: [{ requestId: manualBackfillId, startDate: '2026-06-17', endDate: '2026-09-16' }] } });
+  const preview = await app.run({ type: 'getSyncDateDetails', recordDate: '2026-06-17', backfillRequestId: manualBackfillId });
+  assert.equal(preview.success, true);
 });
 
 test('backfill range listing treats a day as complete only at the Beijing 02:00 boundary', async () => {
@@ -1234,7 +1243,7 @@ test('older manual previews and sync fail closed for missing, pending, rejected,
   const request = manualBackfillGrant({ recordedDates: ['2026-08-18'] });
   for (const requests of [[], [{ ...request, ownerOpenid: 'other' }], [{ ...request, status: 'pending' }],
     [{ ...request, status: 'rejected' }], [{ ...request, kind: 'sync_lock' }], [{ ...request, startDate: '2026-08-19' }],
-    [{ ...request, startDate: undefined }], [{ ...request, endDate: '2026-09-31' }], [{ ...request, startDate: '2026-08-17' }]]) {
+    [{ ...request, startDate: undefined }], [{ ...request, endDate: '2026-09-31' }], [{ ...request, startDate: '2026-06-16' }]]) {
     for (const type of ['getSyncDateDetails', 'syncSelectedDate']) {
       const app = createHarness({ now: '2026-10-06T02:00:00Z', requests });
       const result = await app.run({ type, recordDate: '2026-08-18', backfillRequestId: manualBackfillId, openid: 'other' });

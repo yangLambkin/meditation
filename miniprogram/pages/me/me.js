@@ -915,7 +915,7 @@ Page({
       if (!range || typeof range.requestId !== 'string' || !/^br_[a-f0-9]{64}$/.test(range.requestId) ||
           !dateUtil.isDateLabel(range.startDate) || !dateUtil.isDateLabel(range.endDate) ||
           range.startDate > range.endDate || range.endDate >= today ||
-          range.startDate < dateUtil.addBusinessDays(range.endDate, -29)) continue;
+          range.startDate < dateUtil.addBusinessDays(range.endDate, -91)) continue;
       for (let date = range.startDate; date <= range.endDate; date = dateUtil.addBusinessDays(date, 1)) {
         if (!allowed.has(date)) allowed.set(date, { date, label: '补录', backfillRequestId: range.requestId });
       }

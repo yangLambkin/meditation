@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const COLLECTION = 'backfill_requests';
 const DAY = 86400000;
+const MAX_RANGE_DAYS = 92;
 const STATUSES = ['pending', 'approved', 'rejected'];
 const KNOWN_ERRORS = new Set(['AUTH_REQUIRED', 'INVALID_ARGUMENT', 'NOT_FOUND', 'CONFLICT',
   'REQUEST_ID_REUSED', 'CONTENT_REJECTED', 'CONTENT_CHECK_FAILED', 'ACTIVE_REQUEST_EXISTS',
@@ -137,10 +138,19 @@ function dateNumber(value) {
   return Number.isFinite(number) && new Date(number).toISOString().slice(0, 10) === value ? number : NaN;
 }
 
+function addCalendarMonths(value, months) {
+  const [year, month, day] = value.split('-').map(Number);
+  const totalMonths = year * 12 + (month - 1) + months;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonth = totalMonths - targetYear * 12;
+  const lastDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+  return `${String(targetYear).padStart(4, '0')}-${String(targetMonth + 1).padStart(2, '0')}-${String(Math.min(day, lastDay)).padStart(2, '0')}`;
+}
+
 function range(startDate, endDate) {
   const start = dateNumber(startDate), end = dateNumber(endDate);
-  if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || end - start >= 30 * DAY) {
-    throw backfillError('INVALID_ARGUMENT', '请选择有效的闭关日期，含首尾最多 30 天');
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || end - start >= MAX_RANGE_DAYS * DAY) {
+    throw backfillError('INVALID_ARGUMENT', '请选择有效的补录日期，范围不超过最近 3 个月');
   }
   return { start, end };
 }
@@ -148,9 +158,11 @@ function range(startDate, endDate) {
 function assertSubmissionWindow(startDate, endDate, now) {
   const bounds = range(startDate, endDate);
   // Beijing's business day starts at 02:00 (18:00 UTC on the preceding day).
-  const today = dateNumber(new Date(now + 6 * 3600000).toISOString().slice(0, 10));
-  if (bounds.start < today - 30 * DAY || bounds.end >= today) {
-    throw backfillError('INVALID_ARGUMENT', '只能申请今天之前最近 30 天内的日期');
+  const todayLabel = new Date(now + 6 * 3600000).toISOString().slice(0, 10);
+  const today = dateNumber(todayLabel);
+  const earliest = dateNumber(addCalendarMonths(todayLabel, -3));
+  if (bounds.start < earliest || bounds.end >= today) {
+    throw backfillError('INVALID_ARGUMENT', '只能申请今天之前最近 3 个月内的日期');
   }
   return bounds;
 }

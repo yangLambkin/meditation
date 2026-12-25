@@ -201,9 +201,9 @@ test('all user actions reject missing identity before business access', async ()
   }
 });
 
-test('application enforces real calendar dates, at most 30 inclusive days and bounded explanation', async () => {
+test('application enforces real calendar dates, at most 92 inclusive days and bounded explanation', async () => {
   for (const change of [{ startDate: '2026-09-00' }, { startDate: '2026-09-31' }, { startDate: '2026-02-29' },
-    { startDate: '2026-9-01' }, { endDate: '2026-10-05' }, { startDate: '2026-10-05' }, { endDate: {} },
+    { startDate: '2026-9-01' }, { startDate: '2026-07-04', endDate: '2026-10-04' }, { startDate: '2026-10-05' }, { endDate: {} },
     { startDate: null }, { reason: '' }, { reason: 'a'.repeat(501) }, { reason: {} }, { requestId: '' },
     { requestId: '../hack' }, { requestId: 'a'.repeat(101) }]) {
     const app = backfillHarness();
@@ -223,15 +223,16 @@ test('business date flips at Beijing 02:00 and requires an ended retreat', async
   assert.equal((await backfillHarness().submit({ startDate: '2026-10-05', endDate: '2026-10-05' })).code, 'INVALID_ARGUMENT');
 });
 
-test('new applications include only the previous 30 business dates, including dates older than seven days', async () => {
+test('new applications include only the previous 3 calendar months, including month-end and year boundaries', async () => {
   for (const dates of [
-    { startDate: '2026-09-05', endDate: '2026-10-04' },
-    { startDate: '2026-09-05', endDate: '2026-09-05' },
+    { startDate: '2026-07-05', endDate: '2026-10-04' },
+    { startDate: '2026-07-05', endDate: '2026-07-05' },
+    { startDate: '2026-09-04', endDate: '2026-10-04' },
     { startDate: '2026-10-04', endDate: '2026-10-04' }
   ]) assert.equal((await backfillHarness().submit(dates)).success, true, JSON.stringify(dates));
   for (const dates of [
-    { startDate: '2026-09-04', endDate: '2026-09-30' },
-    { startDate: '2026-09-04', endDate: '2026-09-04' },
+    { startDate: '2026-07-04', endDate: '2026-09-30' },
+    { startDate: '2026-07-04', endDate: '2026-07-04' },
     { startDate: '2026-10-05', endDate: '2026-10-05' },
     { startDate: '2026-10-06', endDate: '2026-10-06' }
   ]) {
@@ -239,16 +240,26 @@ test('new applications include only the previous 30 business dates, including da
     assert.equal((await app.submit(dates)).code, 'INVALID_ARGUMENT', JSON.stringify(dates));
     assert.equal(app.writes.length, 0); assert.equal(app.moderations.length, 0);
   }
+  // Month-end clamping (non-leap and leap February) and year rollover
+  for (const [nowIso, validStart, invalidStart, endDate] of [
+    ['2026-05-31T04:00:00.000Z', '2026-02-28', '2026-02-27', '2026-05-30'],
+    ['2028-05-31T04:00:00.000Z', '2028-02-29', '2028-02-28', '2028-05-30'],
+    ['2026-01-15T04:00:00.000Z', '2025-10-15', '2025-10-14', '2026-01-14']
+  ]) {
+    const now = Date.parse(nowIso);
+    assert.equal((await backfillHarness({ now }).submit({ startDate: validStart, endDate })).success, true, nowIso);
+    assert.equal((await backfillHarness({ now }).submit({ startDate: invalidStart, endDate })).code, 'INVALID_ARGUMENT', nowIso);
+  }
   const beforeCutover = { now: Date.parse('2026-10-04T17:59:59.999Z') };
-  assert.equal((await backfillHarness(beforeCutover).submit({ startDate: '2026-09-04', endDate: '2026-10-03' })).success, true);
+  assert.equal((await backfillHarness(beforeCutover).submit({ startDate: '2026-07-04', endDate: '2026-10-03' })).success, true);
   const afterCutover = { now: beforeCutover.now + 1 };
-  assert.equal((await backfillHarness(afterCutover).submit({ startDate: '2026-09-04', endDate: '2026-10-03' })).code, 'INVALID_ARGUMENT');
+  assert.equal((await backfillHarness(afterCutover).submit({ startDate: '2026-07-04', endDate: '2026-10-03' })).code, 'INVALID_ARGUMENT');
 });
 
 test('the transaction rechecks the recent-date boundary immediately before creating the application', async () => {
   const options = { now: Date.parse('2026-10-04T17:59:59.999Z'), beforeTransaction() { options.now++; } };
   const app = backfillHarness(options);
-  const result = await app.submit({ startDate: '2026-09-04', endDate: '2026-10-03' });
+  const result = await app.submit({ startDate: '2026-07-04', endDate: '2026-10-03' });
   assert.equal(result.code, 'INVALID_ARGUMENT');
   assert.equal(app.rows.length, 0); assert.equal(app.writes.length, 0);
 });
@@ -361,7 +372,7 @@ test('moderation failure is closed; the recent date window is rechecked after sl
   }
   const options = { now: Date.parse('2026-10-04T17:59:59.999Z'), onModerate() { options.now++; } };
   const late = backfillHarness(options);
-  assert.equal((await late.submit({ startDate: '2026-09-04', endDate: '2026-10-03' })).code, 'INVALID_ARGUMENT');
+  assert.equal((await late.submit({ startDate: '2026-07-04', endDate: '2026-10-03' })).code, 'INVALID_ARGUMENT');
   assert.equal(late.rows.length, 0);
 });
 

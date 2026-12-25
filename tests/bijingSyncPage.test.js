@@ -404,7 +404,7 @@ test('malformed, future and oversized backfill ranges cannot expand manual sync 
     { ...validRange, startDate: '2026-08-31', endDate: '2026-08-30' },
     { ...validRange, startDate: '2026-09-17', endDate: '2026-09-18' },
     { ...validRange, startDate: '2026-09-01', endDate: '2026-09-17' },
-    { ...validRange, startDate: '2026-07-01', endDate: '2026-07-31' }
+    { ...validRange, startDate: '2026-05-01', endDate: '2026-08-01' }
   ];
   const { page, calls } = createPage({ ranges: () => ({ success: true, data: { ranges: [...invalidRanges, validRange] } }) });
   await page.syncBijingNow();
@@ -416,6 +416,13 @@ test('malformed, future and oversized backfill ranges cannot expand manual sync 
   await page.onBijingSyncDateChange({ detail: { value: '2026-08-01' } });
   await page.confirmBijingSyncDate();
   assert.deepEqual(calls.sync, [['2026-08-01', validRange.requestId]]);
+  const threeMonthRange = { requestId: backfillRequestId('three-month-range'), startDate: '2026-05-02', endDate: '2026-08-01' };
+  const full = createPage({ ranges: () => ({ success: true, data: { ranges: [threeMonthRange] } }) });
+  await full.page.syncBijingNow();
+  assert.equal(full.page.data.bijingSyncDateOptions.length, 99);
+  await full.page.onBijingSyncDateChange({ detail: { value: '2026-05-02' } });
+  await full.page.confirmBijingSyncDate();
+  assert.deepEqual(full.calls.sync, [['2026-05-02', threeMonthRange.requestId]]);
 });
 
 test('historical backfill preview and sync carry the approved request while recent overlapping dates stay ordinary', async () => {

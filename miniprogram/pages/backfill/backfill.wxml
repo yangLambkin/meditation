@@ -1,7 +1,7 @@
 <view class="backfill-page">
   <view class="page-heading">
     <text class="page-title">申请补录</text>
-    <text class="description">今天和昨天可直接记录，更早日期请先申请。</text>
+    <text class="description">仅静坐需要申请补录，其他功课无需在此申请。今天和昨天可直接记录，最近 3 个月内更早日期请先申请。</text>
   </view>
 
   <view wx:if="{{isAdmin}}" class="tabs">
@@ -53,7 +53,7 @@
 
     <view wx:else class="card">
       <text class="section-title">补录日期</text>
-      <text class="hint">可选 {{minStartDate}} 至 {{maxEndDate}}</text>
+      <text class="hint">可选 {{minStartDate}} 至 {{maxEndDate}}（最近 3 个月）</text>
       <text wx:if="{{activeRequest}}" class="notice">已有进行中的申请，请查看下方进度。</text>
       <view class="field-grid">
         <view class="field-cell">

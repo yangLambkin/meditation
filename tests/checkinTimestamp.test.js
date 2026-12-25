@@ -398,6 +398,13 @@ test('business date helpers use 02:00 across year/month/leap boundaries independ
   assert.equal(dates.getCalendarDate('2027-01-01T01:00:00+08:00'), '2027-01-01');
   assert.equal(dates.getBusinessMonth('2027-01-01T01:00:00+08:00'), '2026-12');
   assert.equal(dates.addBusinessDays('2028-03-01', -1), '2028-02-29');
+  assert.equal(dates.addBusinessMonths('2026-12-25', -3), '2026-09-25');
+  assert.equal(dates.addBusinessMonths('2026-01-15', -3), '2025-10-15');
+  assert.equal(dates.addBusinessMonths('2026-05-31', -3), '2026-02-28');
+  assert.equal(dates.addBusinessMonths('2028-05-31', -3), '2028-02-29');
+  assert.equal(dates.addBusinessMonths('2026-07-31', -3), '2026-04-30');
+  assert.throws(() => dates.addBusinessMonths('2026-02-29', -3));
+  assert.throws(() => dates.addBusinessMonths('2026-10-05', 1.5));
   assert.equal(dates.getBusinessDateWindow('2028-02-29').end, Date.parse('2028-03-01T02:00:00+08:00'));
 });
 

@@ -112,18 +112,21 @@ test('page is registered and visitors are directed to login without private requ
   assert.match(calls.navigate[0].url, /pages%2Fbackfill%2Fbackfill/);
 });
 
-test('request allows exactly 30 inclusive past days and sends a trimmed reason', async () => {
-  const { page, calls } = harness(); await page.onShow(); draft(page);
-  assert.equal(page.data.minStartDate, '2026-09-05'); assert.equal(page.data.minEndDate, '2026-09-05');
+test('request allows the full previous 3 calendar months and sends a trimmed reason', async () => {
+  const { page, calls } = harness(); await page.onShow(); draft(page, { startDate: '2026-07-05', endDate: '2026-10-04' });
+  assert.equal(page.data.minStartDate, '2026-07-05'); assert.equal(page.data.minEndDate, '2026-07-05');
   assert.equal(page.data.maxEndDate, '2026-10-04');
-  assert.equal(page.data.rangeDays, 30);
+  assert.equal(page.data.rangeDays, 92);
   await page.submitRequest();
   const request = requests(calls, 'submitBackfillRequest')[0].data;
-  assert.equal(request.startDate, '2026-09-05'); assert.equal(request.endDate, '2026-10-04');
+  assert.equal(request.startDate, '2026-07-05'); assert.equal(request.endDate, '2026-10-04');
   assert.equal(request.reason, '闭关未携带手机');
   assert.equal(page.data.reason, ''); assert.equal(calls.toast.length, 1);
   assert.equal(page.data.rangeDays, 0);
   assert.deepEqual(calls.refreshAlerts, [{ force: true }]);
+  const template = fs.readFileSync(path.join(__dirname, '../miniprogram/pages/backfill/backfill.wxml'), 'utf8');
+  assert.match(template, /仅静坐需要申请补录/);
+  assert.match(template, /最近 3 个月/);
 });
 
 test('range guidance follows both date pickers and handles month and year boundaries', async () => {
@@ -150,9 +153,9 @@ test('range guidance follows both date pickers and handles month and year bounda
 test('missing, malformed, reversed and overlong ranges clear any previous guidance', async () => {
   const { page } = harness(); await page.onShow();
   for (const [startDate, endDate] of [
-    ['', '2026-10-04'], ['2026-09-05', ''], ['2026-02-30', '2026-03-01'],
-    ['2026-09-05', 'invalid'], ['2026-10-04', '2026-10-03'], ['2026-09-04', '2026-10-04'],
-    ['2026-09-04', '2026-09-04'], ['2026-10-05', '2026-10-05'], ['2026-10-06', '2026-10-06']
+    ['', '2026-10-04'], ['2026-07-05', ''], ['2026-02-30', '2026-03-01'],
+    ['2026-07-05', 'invalid'], ['2026-10-04', '2026-10-03'], ['2026-07-04', '2026-10-04'],
+    ['2026-07-04', '2026-07-04'], ['2026-10-05', '2026-10-05'], ['2026-10-06', '2026-10-06']
   ]) {
     draft(page);
     page.onStartChange(input(startDate)); page.onEndChange(input(endDate));
@@ -170,56 +173,71 @@ test('returning restores draft guidance and switching accounts clears it with th
   assert.equal(page.data.rangeDays, 0);
 });
 
-test('invalid ranges, dates outside the last 30 past business days and missing reasons never reach the server', async () => {
+test('invalid ranges, dates outside the last 3 calendar months and missing reasons never reach the server', async () => {
   for (const invalid of [
-    { startDate: '2026-09-04' }, { startDate: '2026-10-04', endDate: '2026-10-03' },
+    { startDate: '2026-07-04' }, { startDate: '2026-10-04', endDate: '2026-10-03' },
     { startDate: '2026-10-05', endDate: '2026-10-05' }, { startDate: '2026-10-06', endDate: '2026-10-06' },
-    { startDate: '2026-09-04', endDate: '2026-09-04' }, { reason: ' ' }, { reason: '字'.repeat(501) }
+    { startDate: '2026-07-04', endDate: '2026-07-04' }, { reason: ' ' }, { reason: '字'.repeat(501) }
   ]) {
     const { page, calls } = harness(); await page.onShow(); draft(page, invalid); await page.submitRequest();
     assert.ok(page.data.submitError, JSON.stringify(invalid)); assert.equal(requests(calls, 'submitBackfillRequest').length, 0);
   }
 });
 
-test('dates older than seven days remain eligible within the last 30 past business days', async () => {
-  const { page, calls } = harness(); await page.onShow();
-  draft(page, { startDate: '2026-09-05', endDate: '2026-09-05' }); await page.submitRequest();
+test('dates within the previous 3 calendar months remain eligible, including month-end clamping', async () => {
+  const { page, calls, clock } = harness(); await page.onShow();
+  draft(page, { startDate: '2026-07-05', endDate: '2026-07-05' }); await page.submitRequest();
   const sent = requests(calls, 'submitBackfillRequest');
-  assert.equal(sent.length, 1); assert.equal(sent[0].data.endDate, '2026-09-05');
+  assert.equal(sent.length, 1); assert.equal(sent[0].data.endDate, '2026-07-05');
+  for (const [nowIso, expectedMin, expectedMax, expectedDays] of [
+    ['2026-05-31T04:00:00Z', '2026-02-28', '2026-05-30', 92],
+    ['2028-05-31T04:00:00Z', '2028-02-29', '2028-05-30', 92],
+    ['2026-01-15T04:00:00Z', '2025-10-15', '2026-01-14', 92]
+  ]) {
+    const sub = harness();
+    sub.clock.now = Date.parse(nowIso);
+    await sub.page.onShow();
+    assert.equal(sub.page.data.minStartDate, expectedMin, nowIso);
+    assert.equal(sub.page.data.maxEndDate, expectedMax, nowIso);
+    draft(sub.page, { startDate: expectedMin, endDate: expectedMax });
+    assert.equal(sub.page.data.rangeDays, expectedDays, nowIso);
+    await sub.page.submitRequest();
+    assert.equal(requests(sub.calls, 'submitBackfillRequest').length, 1, nowIso);
+  }
 });
 
 test('application dates roll over at Beijing 02:00, including an already open draft', async () => {
   const { page, calls, clock } = harness();
   clock.now = Date.parse('2026-10-05T01:59:59.999+08:00'); await page.onShow();
-  assert.equal(page.data.minStartDate, '2026-09-04'); assert.equal(page.data.minEndDate, '2026-09-04');
+  assert.equal(page.data.minStartDate, '2026-07-04'); assert.equal(page.data.minEndDate, '2026-07-04');
   assert.equal(page.data.maxEndDate, '2026-10-03');
   draft(page, { startDate: '2026-10-04', endDate: '2026-10-04' }); await page.submitRequest();
   assert.equal(requests(calls, 'submitBackfillRequest').length, 0); assert.equal(page.data.rangeDays, 0);
-  draft(page, { startDate: '2026-09-04', endDate: '2026-10-03' });
-  assert.equal(page.data.rangeDays, 30);
+  draft(page, { startDate: '2026-07-04', endDate: '2026-10-03' });
+  assert.equal(page.data.rangeDays, 92);
   clock.now = Date.parse('2026-10-05T02:00:00+08:00'); await page.submitRequest();
   assert.equal(requests(calls, 'submitBackfillRequest').length, 0); assert.equal(page.data.rangeDays, 0);
-  assert.match(page.data.submitError, /2026-09-05 至 2026-10-04/);
+  assert.match(page.data.submitError, /2026-07-05 至 2026-10-04/);
   page.onHide(); await page.onShow();
-  assert.equal(page.data.minStartDate, '2026-09-05'); assert.equal(page.data.minEndDate, '2026-09-05');
+  assert.equal(page.data.minStartDate, '2026-07-05'); assert.equal(page.data.minEndDate, '2026-07-05');
   assert.equal(page.data.maxEndDate, '2026-10-04'); assert.equal(page.data.rangeDays, 0);
-  draft(page); assert.equal(page.data.rangeDays, 30); await page.submitRequest();
+  draft(page, { startDate: '2026-07-05', endDate: '2026-10-04' }); assert.equal(page.data.rangeDays, 92); await page.submitRequest();
   assert.equal(requests(calls, 'submitBackfillRequest').length, 1);
 });
 
 test('visible date pickers refresh at 02:00 and business-day subscriptions follow page lifetime', async () => {
   const { page, calls, clock, businessDateListeners } = harness();
   clock.now = Date.parse('2026-10-05T01:59:59.999+08:00'); await page.onShow();
-  draft(page, { startDate: '2026-09-04', endDate: '2026-10-03' });
+  draft(page, { startDate: '2026-07-04', endDate: '2026-10-03' });
   const oldListener = [...businessDateListeners][0];
   await page.onShow(); assert.equal(businessDateListeners.size, 1);
   clock.now = Date.parse('2026-10-05T02:00:00+08:00');
   const updates = calls.updates.length;
   oldListener('2026-10-05', '2026-10-04'); assert.equal(calls.updates.length, updates);
   const listener = [...businessDateListeners][0]; listener('2026-10-05', '2026-10-04');
-  assert.equal(page.data.minStartDate, '2026-09-05'); assert.equal(page.data.minEndDate, '2026-09-05');
+  assert.equal(page.data.minStartDate, '2026-07-05'); assert.equal(page.data.minEndDate, '2026-07-05');
   assert.equal(page.data.maxEndDate, '2026-10-04'); assert.equal(page.data.rangeDays, 0);
-  assert.equal(page.data.startDate, '2026-09-04'); assert.equal(page.data.endDate, '2026-10-03');
+  assert.equal(page.data.startDate, '2026-07-04'); assert.equal(page.data.endDate, '2026-10-03');
   page.onHide(); assert.equal(businessDateListeners.size, 0);
   const hiddenUpdates = calls.updates.length;
   listener('2026-10-06', '2026-10-05'); assert.equal(calls.updates.length, hiddenUpdates);

@@ -19,6 +19,15 @@ function addBusinessDays(date, days) {
   if (!isDateLabel(date) || !Number.isInteger(days)) throw new Error('业务日期无效');
   return dateLabel(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS);
 }
+function addBusinessMonths(date, months) {
+  if (!isDateLabel(date) || !Number.isInteger(months)) throw new Error('业务日期无效');
+  const [year, month, day] = date.split('-').map(Number);
+  const totalMonths = year * 12 + (month - 1) + months;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonth = totalMonths - targetYear * 12;
+  const lastDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+  return `${String(targetYear).padStart(4, '0')}-${String(targetMonth + 1).padStart(2, '0')}-${String(Math.min(day, lastDay)).padStart(2, '0')}`;
+}
 function getBusinessDateWindow(date) {
   if (!isDateLabel(date)) throw new Error('业务日期无效');
   const start = Date.parse(`${date}T02:00:00+08:00`);
@@ -65,4 +74,4 @@ function watchBusinessDate(onChange) {
   return () => { stopped = true; clearTimeout(timer); };
 }
 module.exports = { DAY_MS, getBusinessDate, getBusinessMonth, getCalendarDate, isDateLabel,
-  addBusinessDays, getBusinessDateWindow, getRecordTimestamp, getRecordBusinessDate, isRecentBusinessDate, watchBusinessDate };
+  addBusinessDays, addBusinessMonths, getBusinessDateWindow, getRecordTimestamp, getRecordBusinessDate, isRecentBusinessDate, watchBusinessDate };

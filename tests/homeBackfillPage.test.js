@@ -126,16 +126,16 @@ test('home offers approved dates together with today and yesterday and fetches t
   assert.ok(requests(calls, 'getUserRecords').some(call => call.data.date === '2026-09-20'));
 });
 
-test('a 72-hour approval keeps the submitted 30-day range until its exact expiry and always offers today and yesterday', async () => {
+test('a 72-hour approval keeps the submitted 3-month range until its exact expiry and always offers today and yesterday', async () => {
   const expiresAt = '2026-10-08T04:00:00.000Z';
-  const grant = approved({ ruleVersion: 2, startDate: '2026-09-05', endDate: '2026-10-04',
+  const grant = approved({ ruleVersion: 2, startDate: '2026-07-05', endDate: '2026-10-04',
     handledAt: '2026-10-05T04:00:00.000Z', expiresAt });
-  const { page, clock, calls } = await recorder({ grants: [grant] }, '2026-09-05');
-  assert.equal(page.data.checkinDateOptions.length, 31);
+  const { page, clock, calls } = await recorder({ grants: [grant] }, '2026-07-05');
+  assert.equal(page.data.checkinDateOptions.length, 93);
   clock.now = Date.parse(expiresAt) - 1;
   page.refreshCheckinDefaults();
   const dates = Array.from(page.data.checkinDateOptions, option => option.date);
-  assert.ok(dates.includes('2026-09-05'), 'the submitted range stays fixed after a business-day rollover');
+  assert.ok(dates.includes('2026-07-05'), 'the submitted range stays fixed after a business-day rollover');
   assert.ok(dates.includes('2026-10-04'));
   assert.deepEqual(dates.slice(0, 2), ['2026-10-08', '2026-10-07']);
   assert.ok(!dates.includes('2026-10-06'), 'the day before yesterday requires an approval');
@@ -145,7 +145,7 @@ test('a 72-hour approval keeps the submitted 30-day range until its exact expiry
   page.refreshCheckinDefaults();
   assert.equal(page.data.checkinBackfillGrant, null);
   assert.deepEqual(Array.from(page.data.checkinDateOptions, option => option.date), ['2026-10-08', '2026-10-07']);
-  assert.equal(page.data.checkinDate, '2026-09-05');
+  assert.equal(page.data.checkinDate, '2026-07-05');
   assert.equal(page.data.checkinDuration, '30');
   assert.match(page.data.checkinDateAccessHint, /不在当前可录范围/);
   await page.submitCheckin();
