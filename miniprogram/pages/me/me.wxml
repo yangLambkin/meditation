@@ -215,4 +215,4 @@
     <text class="me-design-credit">Designed By Genxin</text>
   </view>
 </view>
-<student-binding-reminder wx:if="{{bindingReminderReady}}" host="me" deferred="{{bijingShowBindInput || bijingShowConfirm}}" bind:requestbind="toggleBindInput" />
+<student-binding-reminder wx:if="{{bindingReminderReady}}" host="me" deferred="{{bijingShowBindInput || bijingShowConfirm}}" bind:requestbind="toggleBindInput" bind:bindingchange="onBindingChange" />

@@ -257,3 +257,173 @@ test('an account change discards a late binding confirmation before writing eith
   assert.equal(h.values['bijingStatus_oz-next'], undefined);
   assert.equal(h.auth.getOwner().studentNumber, 'BJ002');
 });
+
+function guestSessionHarness(options = {}) {
+  const values = structuredClone(options.storage || { localUserId: 'local_keep_me', userOpenId: 'local_keep_me' });
+  const calls = { cloud: [], migrated: [], alerts: 0, tabBars: 0, backups: 0, uploads: 0, practices: 0 };
+  let pages = options.pages || [{ route: 'pages/index/index' }];
+  let serverReply = options.serverReply;
+  let pendingResponse;
+  let now = Date.parse('2026-12-25T12:00:00Z');
+  class Clock extends Date {
+    constructor(...args) { super(...(args.length ? args : [now])); }
+    static now() { return now; }
+  }
+  const wx = {
+    getStorageSync: key => structuredClone(values[key]),
+    setStorageSync: (key, value) => { values[key] = structuredClone(value); }
+  };
+  const app = {
+    refreshSyncAlert: () => { calls.alerts++; },
+    refreshTabBars: () => { calls.tabBars++; },
+    refreshRecordBackups: () => { calls.backups++; },
+    resumeRecordBackups: () => { calls.uploads++; },
+    resumePracticeRecords: () => { calls.practices++; }
+  };
+  function loadUtility(name, dependencies) {
+    const module = { exports: {} };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../miniprogram/utils', name), 'utf8'), {
+      module, exports: module.exports, wx, Date: Clock, setTimeout, clearTimeout,
+      getApp: () => app, getCurrentPages: () => pages,
+      require: dep => dependencies[dep]
+    });
+    return module.exports;
+  }
+  const config = { serviceAccessToken: 'test-credential', practicesEnabled: true };
+  const profileCache = loadUtility('profileCache.js', {});
+  const auth = loadUtility('practiceAuth.js', {
+    './practiceConfig.js': config,
+    './profileCache.js': profileCache,
+    './cloudApi.js': {
+      callCloudFunction: async (...args) => {
+        calls.cloud.push(args);
+        if (pendingResponse) return pendingResponse();
+        return typeof serverReply === 'function' ? serverReply(...args) : serverReply;
+      }
+    },
+    './badgeManager.js': {
+      migrateBadges: (from, to) => calls.migrated.push([from, to])
+    }
+  });
+  return {
+    values, calls, auth, profileCache,
+    setPages(next) { pages = next; },
+    setServerReply(next) { serverReply = next; },
+    advance(ms) { now += ms; },
+    deferResponse() {
+      let resolve, reject;
+      const response = new Promise((yes, no) => { resolve = yes; reject = no; });
+      pendingResponse = () => { pendingResponse = null; return response; };
+      return { resolve, reject };
+    }
+  };
+}
+
+test('restoreSessionFromCloud recovers a bound cloud account after storage reset without touching localUserId', async () => {
+  const h = guestSessionHarness({
+    storage: { localUserId: 'local_123', userOpenId: 'local_123' },
+    serverReply: {
+      result: {
+        success: true,
+        data: {
+          _openid: 'oz-returning',
+          nickName: '老用户',
+          avatarUrl: 'cloud://avatar-returning',
+          bijingBound: true,
+          bijingStudentNumber: ' bj2401 ',
+          bijingBindingVersion: 'v2'
+        }
+      }
+    }
+  });
+  const result = await h.auth.restoreSessionFromCloud();
+  assert.equal(result.status, 'restored');
+  assert.equal(result.account, 'oz-returning');
+  assert.equal(result.bound, true);
+  assert.deepEqual(structuredClone(result.owner), { openid: 'oz-returning', studentNumber: 'BJ2401', bindingVersion: 'v2' });
+  assert.equal(h.values.localUserId, 'local_123');
+  assert.equal(h.values.userOpenId, 'oz-returning');
+  assert.equal(h.values.userNickname, '老用户');
+  assert.equal(h.values.userInfo.nickName, '老用户');
+  assert.equal(h.values.userInfo.avatarUrl, 'cloud://avatar-returning');
+  assert.equal(h.values.userInfo.bijingBound, true);
+  assert.equal(h.values.userInfo.bijingStudentNumber, 'BJ2401');
+  assert.equal(h.values.userLoginData.openid, 'oz-returning');
+  assert.equal(h.values['bijingStatus_oz-returning'].binding.bijingBound, true);
+  assert.deepEqual(h.calls.migrated, [['local_123', 'oz-returning']]);
+  assert.equal(h.calls.alerts, 1);
+  assert.equal(h.calls.tabBars, 1);
+  assert.equal(h.calls.backups, 1);
+});
+
+test('restoreSessionFromCloud caches confirmed new guests within TTL, deduplicates flights, and supports force retry', async () => {
+  const h = guestSessionHarness({
+    storage: { userOpenId: '' },
+    serverReply: { result: { success: true, data: null } }
+  });
+  const pending = h.deferResponse();
+  const [first, second] = [h.auth.restoreSessionFromCloud(), h.auth.restoreSessionFromCloud()];
+  assert.equal(h.calls.cloud.length, 1);
+  pending.resolve({ result: { success: true, data: null } });
+  const [r1, r2] = await Promise.all([first, second]);
+  assert.equal(r1.status, 'guest');
+  assert.equal(r2.status, 'guest');
+  const cached = await h.auth.restoreSessionFromCloud();
+  assert.equal(cached.status, 'guest');
+  assert.equal(h.calls.cloud.length, 1);
+  const forced = await h.auth.restoreSessionFromCloud({ force: true });
+  assert.equal(forced.status, 'guest');
+  assert.equal(h.calls.cloud.length, 2);
+  h.advance(5 * 60 * 1000 + 1);
+  await h.auth.restoreSessionFromCloud();
+  assert.equal(h.calls.cloud.length, 3);
+});
+
+test('restoreSessionFromCloud defers committing on the profile page and aborts if manual login started in flight', async () => {
+  const h = guestSessionHarness({
+    storage: { userOpenId: 'local_123' },
+    pages: [{ route: 'pages/profile/profile' }],
+    serverReply: {
+      result: {
+        success: true,
+        data: { _openid: 'oz-returning', bijingBound: true, bijingStudentNumber: 'BJ001', bijingBindingVersion: 'v1' }
+      }
+    }
+  });
+  const deferredResult = await h.auth.restoreSessionFromCloud();
+  assert.equal(deferredResult.status, 'deferred');
+  assert.equal(deferredResult.bound, true);
+  assert.equal(h.values.userOpenId, 'local_123');
+
+  h.setPages([{ route: 'pages/index/index' }]);
+  const pending = h.deferResponse();
+  const restoring = h.auth.restoreSessionFromCloud();
+  h.profileCache.beginProfileRequest({ nickName: '手动填写中' }, 'local_123');
+  pending.resolve({
+    result: {
+      success: true,
+      data: { _openid: 'oz-returning', nickName: '云端旧名', bijingBound: true, bijingStudentNumber: 'BJ001', bijingBindingVersion: 'v1' }
+    }
+  });
+  await assert.rejects(restoring, /账号或绑定已变化/);
+  assert.equal(h.values.userOpenId, 'local_123');
+});
+
+test('restoreSessionFromCloud handles empty-to-local guest initialization during an in-flight probe', async () => {
+  const h = guestSessionHarness({ storage: {} });
+  const pending = h.deferResponse();
+  const restoring = h.auth.restoreSessionFromCloud();
+  h.values.localUserId = 'local_init';
+  h.values.userOpenId = 'local_init';
+  pending.resolve({
+    result: {
+      success: true,
+      data: { _openid: 'oz-returning', nickName: '老用户', bijingBound: true, bijingStudentNumber: 'BJ999', bijingBindingVersion: 'v3' }
+    }
+  });
+  const result = await restoring;
+  assert.equal(result.status, 'restored');
+  assert.equal(h.values.userOpenId, 'oz-returning');
+  assert.equal(h.values.localUserId, 'local_init');
+  assert.deepEqual(h.calls.migrated, [['local_init', 'oz-returning']]);
+});

@@ -1863,6 +1863,19 @@ Page({
     return this.refreshCheckinsFromCloud();
   },
 
+  onBindingChange(event) {
+    if (this._checkinPageHidden || !event || !event.detail || !event.detail.accountRestored) return;
+    const openid = wx.getStorageSync('userOpenId') || '';
+    this.setData({ userOpenId: openid });
+    syncTabBar(this);
+    this.refreshRecordVisibility();
+    this.initHomeBackfill();
+    this.watchBijingRecordSync();
+    this.checkUserInfoStatus(false);
+    this.refreshPageData();
+    return this.refreshCheckinsFromCloud();
+  },
+
   /**
    * 生命周期函数--监听页面隐藏
    */

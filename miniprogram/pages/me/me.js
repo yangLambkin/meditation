@@ -142,6 +142,13 @@ Page({
     }
   },
 
+  onBindingChange(event) {
+    if (this._bijingHidden) return;
+    if (event && event.detail && event.detail.accountRestored) {
+      return this.getUserData();
+    }
+  },
+
   /**
    * 获取用户数据
    */

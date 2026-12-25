@@ -67,4 +67,4 @@
     <view wx:if="{{!allTeams.length && !isLoading}}" class="empty-state"><view class="empty-symbol">◎</view><text class="empty-title">还没有公开团队</text><text class="empty-description">{{showCreateTeam ? '创建一个团队，邀请伙伴加入。' : '请联系团长或副团长，通过邀请加入团队。'}}</text></view>
   </block>
 </view>
-<student-binding-reminder />
+<student-binding-reminder bind:bindingchange="onBindingChange" />

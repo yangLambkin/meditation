@@ -287,4 +287,4 @@
     </view>
   </view>
 </view>
-<student-binding-reminder wx:if="{{!openingRecords}}" />
+<student-binding-reminder wx:if="{{!openingRecords}}" bind:bindingchange="onBindingChange" />

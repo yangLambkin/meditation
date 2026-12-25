@@ -84,6 +84,13 @@ Page({
     return this.loadTeamData();
   },
 
+  onBindingChange(event) {
+    if (event && event.detail && event.detail.accountRestored) {
+      this.getUserInfo();
+      return this.loadTeamData();
+    }
+  },
+
   getUserInfo() {
     const openid = wx.getStorageSync('userOpenId');
     const userInfo = wx.getStorageSync('userInfo');

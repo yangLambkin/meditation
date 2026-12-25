@@ -10,8 +10,8 @@ const componentName = 'student-binding-reminder';
 const source = () => fs.readFileSync(path.join(root, 'components', componentName, componentName + '.js'), 'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function harness({ storage = {}, getOwner = () => null, restore = async () => null, knownUnbound = () => false } = {}) {
-  const calls = { restore: [], events: [], navigation: [], forms: 0 };
+function harness({ storage = {}, getOwner = () => null, restore = async () => null, restoreSession, knownUnbound = () => false } = {}) {
+  const calls = { restore: [], restoreSession: [], events: [], eventDetails: [], navigation: [], forms: 0 };
   const wx = {
     getStorageSync: key => storage[key],
     setStorageSync: (key, value) => { storage[key] = value; },
@@ -26,6 +26,11 @@ function harness({ storage = {}, getOwner = () => null, restore = async () => nu
       async restoreDataBinding(account, current) {
         calls.restore.push(account);
         return restore(account, current);
+      },
+      async restoreSessionFromCloud(options) {
+        calls.restoreSession.push(options);
+        if (restoreSession) return restoreSession(options);
+        return { status: 'guest', account: storage.userOpenId || '', bound: false, owner: null };
       }
     },
     'practicePreferences.js': preferences.exports,
@@ -43,7 +48,7 @@ function harness({ storage = {}, getOwner = () => null, restore = async () => nu
       ...properties };
     const component = { ...definition.methods, properties: data, data,
       setData(patch) { Object.assign(data, patch); },
-      triggerEvent(name, detail) { calls.events.push(name); onEvent(name, detail); }
+      triggerEvent(name, detail) { calls.events.push(name); calls.eventDetails.push({ name, detail }); onEvent(name, detail); }
     };
     return {
       component, data,
@@ -280,4 +285,174 @@ test('pulling down on Records retries an unknown offline binding and reads the r
   assert.equal(reminder.data.visible, false);
   records.page.onHide();
   reminder.detach();
+});
+
+test('guests with an already-bound cloud account silently recover login and binding without showing the reminder', async () => {
+  let owner = null;
+  const storage = { userOpenId: 'local_reset_1' };
+  const h = harness({
+    storage,
+    getOwner: () => owner,
+    restoreSession: async () => {
+      storage.userOpenId = 'oz-bound';
+      owner = { openid: 'oz-bound', studentNumber: 'BJ2407159', bindingVersion: 'v1' };
+      return { status: 'restored', account: 'oz-bound', bound: true, owner };
+    }
+  });
+  const page = h.mount();
+  page.ready();
+  await settle();
+  assert.equal(h.calls.restoreSession.length, 1);
+  assert.equal(h.calls.restoreSession[0].commit, true);
+  assert.equal(page.data.visible, false);
+  assert.deepEqual(plain(h.calls.eventDetails), [{ name: 'bindingchange', detail: { retry: false, accountRestored: true } }]);
+  page.detach();
+});
+
+test('guests with a registered but unbound cloud account recover login and route directly to binding', async () => {
+  for (const [host, expected] of [['', 'form'], ['me', 'requestbind']]) {
+    const storage = { userOpenId: 'local_reset_2' };
+    const h = harness({
+      storage,
+      restoreSession: async () => {
+        storage.userOpenId = 'oz-unbound';
+        return { status: 'restored', account: 'oz-unbound', bound: false, owner: null };
+      }
+    });
+    const page = h.mount({ host });
+    page.ready();
+    await settle();
+    assert.equal(page.data.visible, true, host || 'default');
+    page.optOut();
+    page.dismiss('bind');
+    assert.equal(storage['student_binding_reminder_hidden:account:oz-unbound'], true);
+    assert.equal(storage['student_binding_reminder_hidden:guest'], undefined);
+    assert.deepEqual(h.calls.navigation, []);
+    assert.equal(h.calls.forms, Number(expected === 'form'));
+    assert.equal(h.calls.events.includes('requestbind'), expected === 'requestbind');
+    page.detach();
+  }
+});
+
+test('guest cloud check failures never trigger a false binding reminder and can retry on refresh', async () => {
+  let owner = null;
+  const storage = { userOpenId: 'local_offline' };
+  let attempt = 0;
+  const h = harness({
+    storage,
+    getOwner: () => owner,
+    restoreSession: async options => {
+      attempt++;
+      if (attempt === 1) throw new Error('网络异常');
+      assert.equal(options.force, true);
+      storage.userOpenId = 'oz-bound';
+      owner = { openid: 'oz-bound', studentNumber: 'BJ001', bindingVersion: 'v1' };
+      return { status: 'restored', account: 'oz-bound', bound: true, owner };
+    }
+  });
+  const page = h.mount();
+  page.ready();
+  await settle();
+  assert.equal(page.data.visible, false);
+  await page.component.retryBinding();
+  await settle();
+  assert.equal(attempt, 2);
+  assert.equal(page.data.visible, false);
+  assert.deepEqual(plain(h.calls.eventDetails), [{ name: 'bindingchange', detail: { retry: true, accountRestored: true } }]);
+  page.detach();
+});
+
+test('profile host checks cloud binding read-only without mutating userOpenId and suppresses popup when bound', async () => {
+  const storage = { userOpenId: 'local_profile' };
+  const h = harness({
+    storage,
+    restoreSession: async options => {
+      assert.equal(options.commit, false);
+      return { status: 'deferred', account: 'oz-bound', bound: true, owner: null };
+    }
+  });
+  const page = h.mount({ host: 'profile' });
+  page.ready();
+  await settle();
+  assert.equal(storage.userOpenId, 'local_profile');
+  assert.equal(page.data.visible, false);
+  page.detach();
+});
+
+test('real practiceAuth + student-binding-reminder recovers bound user from empty storage with zero popups', async () => {
+  const storage = { localUserId: 'local_cold', userOpenId: 'local_cold' };
+  const cloudCalls = [];
+  const wx = {
+    getStorageSync: key => structuredClone(storage[key]),
+    setStorageSync: (key, value) => { storage[key] = structuredClone(value); },
+    navigateTo() {},
+    showToast() {}
+  };
+  function loadModule(relPath, deps) {
+    const mod = { exports: {} };
+    vm.runInNewContext(fs.readFileSync(path.join(root, relPath), 'utf8'), {
+      module: mod, exports: mod.exports, wx, console, setTimeout, clearTimeout,
+      getApp: () => ({}), getCurrentPages: () => [{ route: 'pages/index/index' }],
+      require: name => deps[path.basename(name)]
+    });
+    return mod.exports;
+  }
+  const profileCache = loadModule('utils/profileCache.js', {});
+  const preferences = loadModule('utils/practicePreferences.js', {});
+  const auth = loadModule('utils/practiceAuth.js', {
+    'practiceConfig.js': { serviceAccessToken: 'tok', practicesEnabled: true },
+    'profileCache.js': profileCache,
+    'cloudApi.js': {
+      callCloudFunction: async (name, data) => {
+        cloudCalls.push({ name, data });
+        return {
+          result: {
+            success: true,
+            data: {
+              _openid: 'oz-real-bound',
+              nickName: '已绑定同学',
+              bijingBound: true,
+              bijingStudentNumber: 'BJ2407159',
+              bijingBindingVersion: 'v9'
+            }
+          }
+        };
+      }
+    },
+    'badgeManager.js': { migrateBadges() {} }
+  });
+  let definition;
+  vm.runInNewContext(source(), {
+    wx, console, getApp: () => ({}),
+    require: name => ({
+      'practiceAuth.js': auth,
+      'practicePreferences.js': preferences,
+      'studentBindingEntry.js': { openBindingForm() {} }
+    }[path.basename(name)]),
+    Component: value => { definition = value; }
+  });
+  const data = { ...structuredClone(definition.data), host: '', verify: false, deferred: false };
+  const events = [];
+  const component = {
+    ...definition.methods, properties: data, data,
+    setData(patch) { Object.assign(data, patch); },
+    triggerEvent(name, detail) { events.push({ name, detail: plain(detail) }); }
+  };
+  definition.lifetimes.ready.call(component);
+  await settle();
+  assert.equal(cloudCalls.length, 1);
+  assert.equal(data.visible, false);
+  assert.equal(storage.userOpenId, 'oz-real-bound');
+  assert.equal(storage.localUserId, 'local_cold');
+  assert.equal(storage.userNickname, '已绑定同学');
+  assert.deepEqual(plain(auth.getOwner()), { openid: 'oz-real-bound', studentNumber: 'BJ2407159', bindingVersion: 'v9' });
+  assert.deepEqual(events, [{ name: 'bindingchange', detail: { retry: false, accountRestored: true } }]);
+
+  // Subsequent visit sees cached owner and makes no extra cloud call or popup.
+  definition.pageLifetimes.hide.call(component);
+  definition.pageLifetimes.show.call(component);
+  await settle();
+  assert.equal(cloudCalls.length, 1);
+  assert.equal(data.visible, false);
+  definition.lifetimes.detached.call(component);
 });

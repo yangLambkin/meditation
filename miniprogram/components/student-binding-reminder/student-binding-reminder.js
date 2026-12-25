@@ -65,7 +65,40 @@ Component({
         visit.guest = !visit.account || /^(local_|guest)/.test(visit.account);
         visit.key = visit.guest ? REMINDER_KEY + ':guest' : preferences.currentAccountKey(REMINDER_KEY);
         const current = () => this._visit === visit && currentAccount() === visit.account;
-        if (!visit.guest) {
+        if (visit.guest) {
+          if (typeof auth.restoreSessionFromCloud === 'function') {
+            let restored;
+            try {
+              restored = await auth.restoreSessionFromCloud({
+                force: retry,
+                commit: this.properties.host !== 'profile'
+              });
+            } catch (_) {
+              if (!current()) {
+                const latest = currentAccount();
+                if (visit.account === '' && /^(local_|guest)/.test(latest)) visit.account = latest;
+                else return;
+              }
+              visit.retry = true;
+              return;
+            }
+            if (this._visit !== visit) return;
+            if (restored && restored.status === 'restored' && restored.account &&
+                currentAccount() === restored.account) {
+              visit.account = restored.account;
+              visit.guest = false;
+              visit.key = preferences.currentAccountKey(REMINDER_KEY);
+              this.triggerEvent('bindingchange', { retry, accountRestored: true });
+              if (auth.getOwner()) return;
+            } else if (restored && restored.status === 'deferred') {
+              if (!current() || restored.bound) return;
+            } else if (!current()) {
+              const latest = currentAccount();
+              if (visit.account === '' && /^(local_|guest)/.test(latest)) visit.account = latest;
+              else return;
+            }
+          }
+        } else {
           if (this.properties.host === 'me') {
             // 「我」已在展示组件前完成本次绑定状态查询。
             if (!auth.hasCachedUnboundBinding(visit.account)) return;
