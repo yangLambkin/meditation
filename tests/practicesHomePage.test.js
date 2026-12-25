@@ -277,8 +277,14 @@ test('a new practice day, account or binding invalidates loaded home data before
       assert.equal(h.page.data.todayLoaded, false, label);
       assert.equal(h.page.data.homeLoaded, false, label);
       assert.ok(h.page.data.homeCards.every(card => card.value === 0), `${label}: old totals cannot be shown`);
-      assert.deepEqual(plain(h.page.data.recentRecords), [], `${label}: old records cannot be shown`);
-      assert.equal(h.page.data.recentGroups.flatMap(group => group.records).length, 0, label);
+      if (change === 'day') {
+        assert.deepEqual(plain(h.page.data.recentRecords.map(item => item.id)), [1], `${label}: yesterday record stays visible while fetching today`);
+        assert.deepEqual(plain(h.page.data.recentGroups.map(group => [group.date, group.records.map(item => item.id)])),
+          [['2026-11-01', []], ['2026-10-31', [1]]], label);
+      } else {
+        assert.deepEqual(plain(h.page.data.recentRecords), [], `${label}: old records cannot be shown`);
+        assert.equal(h.page.data.recentGroups.flatMap(group => group.records).length, 0, label);
+      }
       assert.equal(h.page.data.todayLoading, true, label);
       assert.equal(h.page.data.homeLoading, true, label);
       feed.resolve({ records: [record(2, 'walking', h.page.data.displayToday)] });
@@ -1462,4 +1468,111 @@ test('returning after a partial failure retries only the failed section and sani
   assert.equal(h.page.data.todayError, '');
   assert.equal(h.page.data.homeCards.find(card => card.type === 'walking').value, 18);
   h.page.onHide();
+});
+
+test('reopening on a new practice day immediately shows cached yesterday and day-before records while fetching today', async () => {
+  const customDefs = [{ id: 5, name: '读经', mode: 'count', unit: '遍', archivedAt: null, recordCount: 3 }];
+  const day1 = createHome({
+    now: '2026-10-31T21:00:00+08:00',
+    feed: () => ({
+      records: [
+        record(1, 'walking', '2026-10-31'),
+        record(2, 'walking', '2026-10-30'),
+        record(3, 'walking', '2026-10-29')
+      ]
+    }),
+    summary: () => ({ totals: [{ type: 'walking', totalValue: 30, recordCount: 1 }] }),
+    customList: () => customDefs,
+    customRequest: () => ({
+      records: [
+        { id: 11, amount: 7, occurredAt: '2026-10-31 18:00:00', body: '昨天读经' },
+        { id: 12, amount: 4, occurredAt: '2026-10-30 18:00:00', body: '前天读经' },
+        { id: 13, amount: 2, occurredAt: '2026-10-29 18:00:00', body: '大前天读经' }
+      ],
+      total: 3, pageSize: 100
+    })
+  });
+  day1.page.onShow();
+  await settle();
+  day1.page.onHide();
+
+  const nextFeed = deferred(), nextSummary = deferred(), nextCustomList = deferred(), nextCustomEntries = deferred();
+  const day2 = createHome({
+    now: '2026-11-01T07:30:00+08:00',
+    initialStorage: day1.storage,
+    feed: () => nextFeed.promise,
+    summary: () => nextSummary.promise,
+    customList: () => nextCustomList.promise,
+    customRequest: () => nextCustomEntries.promise
+  });
+  day2.page.onShow();
+  await settle();
+
+  assert.equal(day2.page.data.displayToday, '2026-11-01');
+  assert.equal(day2.page.data.homeLoaded, false, 'today feed is still loading');
+  assert.equal(day2.page.data.todayLoaded, false, 'previous-day system totals must not display as today');
+  assert.equal(day2.page.data.homeLoading, true);
+  assert.equal(day2.page.data.todayLoading, true);
+  assert.equal(day2.page.data.customRecentLoading, true);
+  assert.ok(day2.page.data.homeCards.every(card => !card.loaded && card.valueLabel === '—'));
+  assert.deepEqual(plain(day2.page.data.recentGroups.map(group => [group.label, group.date, group.records.map(r => r.key)])), [
+    ['今天', '2026-11-01', []],
+    ['昨天', '2026-10-31', ['custom-5:11', 'walking:1']],
+    ['前天', '2026-10-30', ['custom-5:12', 'walking:2']]
+  ]);
+
+  nextFeed.resolve({ records: [record(4, 'walking', '2026-11-01'), record(1, 'walking', '2026-10-31'), record(2, 'walking', '2026-10-30')] });
+  nextSummary.resolve({ totals: [{ type: 'walking', totalValue: 15, recordCount: 1 }] });
+  nextCustomList.resolve(customDefs);
+  nextCustomEntries.resolve({
+    records: [
+      { id: 14, amount: 3, occurredAt: '2026-11-01 07:00:00', body: '今早读经' },
+      { id: 11, amount: 7, occurredAt: '2026-10-31 18:00:00', body: '昨天读经' }
+    ],
+    total: 2, pageSize: 100
+  });
+  await settle();
+
+  assert.equal(day2.page.data.homeLoaded, true);
+  assert.equal(day2.page.data.todayLoaded, true);
+  assert.equal(day2.page.data.homeCards.find(card => card.type === 'walking').value, 15);
+  assert.equal(day2.page.data.homeCards.find(card => card.practiceId === 5).value, 3);
+  assert.deepEqual(plain(day2.page.data.recentGroups.map(group => [group.date, group.records.map(r => r.key)])), [
+    ['2026-11-01', ['walking:4', 'custom-5:14']],
+    ['2026-10-31', ['custom-5:11', 'walking:1']],
+    ['2026-10-30', ['walking:2']]
+  ]);
+  day2.page.onHide();
+});
+
+test('cross-day cached records stay visible on offline failure and do not cache stale records as today', async () => {
+  const day1 = createHome({
+    now: '2026-10-31T21:00:00+08:00',
+    feed: () => ({ records: [record(1, 'walking', '2026-10-31')] }),
+    summary: () => ({ totals: [{ type: 'walking', totalValue: 20, recordCount: 1 }] })
+  });
+  day1.page.onShow();
+  await settle();
+  day1.page.onHide();
+
+  const day2 = createHome({
+    now: '2026-11-01T07:30:00+08:00',
+    initialStorage: day1.storage,
+    feed: () => { throw failure('NETWORK_ERROR', '当前无网络连接，请检查网络后重试'); },
+    summary: () => ({ totals: [{ type: 'walking', totalValue: 0, recordCount: 0 }] })
+  });
+  day2.page.onShow();
+  await settle();
+
+  assert.equal(day2.page.data.homeLoaded, false);
+  assert.equal(day2.page.data.todayLoaded, true);
+  assert.match(day2.page.data.homeError, /无网络连接/);
+  assert.deepEqual(plain(day2.page.data.recentGroups.map(group => [group.date, group.records.map(r => r.key)])), [
+    ['2026-11-01', []],
+    ['2026-10-31', ['walking:1']]
+  ]);
+  // Even though summary succeeded, failed feed must not overwrite cache with today's date.
+  const storedFeedKey = Object.keys(day2.storage).find(key => key.startsWith('practice_home_feed_v1:'));
+  assert.equal(day2.storage[storedFeedKey].date, '2026-10-31');
+  day2.page.onHide();
 });

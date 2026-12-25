@@ -1,7 +1,7 @@
 const auth = require('./practiceAuth.js');
 const { sameOwner, assertOwner } = require('./practiceApi.js');
 const { getPracticeDate, getRecordDisplayDate } = require('./practiceDay.js');
-const { addBusinessDays } = require('./dateUtil.js');
+const { addBusinessDays, isDateLabel } = require('./dateUtil.js');
 const config = require('./practiceConfig.js');
 const cloudApi = require('./cloudApi.js');
 
@@ -68,25 +68,33 @@ function getCachedActivePractices(owner) {
   return cache.active ?? null;
 }
 
-function getCachedTodayValues(owner, practiceDate) {
+function getCachedTodayValues(owner, practiceDate, { includePreviousDays = false } = {}) {
   try {
     const stored = wx.getStorageSync(storageKey(owner, TODAY_VALUES_PREFIX));
-    if (stored && stored.date === practiceDate && stored.values && typeof stored.values === 'object') {
-      const start = addBusinessDays(practiceDate, -2);
-      const values = {};
-      for (const [id, item] of Object.entries(stored.values)) {
-        if (!item || !Number.isFinite(item.value) || item.value < 0) continue;
-        const { mode, unit, value, recent } = item;
-        values[id] = { mode, unit, value };
-        if (Array.isArray(recent) && recent.every(row => row && validId(row.id) &&
-            typeof row.occurredAt === 'string' && typeof row.body === 'string' &&
-            (mode === 'journal' || Number.isFinite(row.amount)) &&
-            row.displayDate >= start && row.displayDate <= practiceDate)) {
-          values[id].recent = recent;
-        }
-      }
-      return values;
+    if (!isDateLabel(practiceDate) || !stored || !isDateLabel(stored.date) || !stored.values || typeof stored.values !== 'object') {
+      return {};
     }
+    const start = addBusinessDays(practiceDate, -2);
+    const sameDay = stored.date === practiceDate;
+    if (!sameDay && (!includePreviousDays || stored.date < start || stored.date > practiceDate)) return {};
+    const storedStart = sameDay ? start : addBusinessDays(stored.date, -2);
+    const values = {};
+    for (const [id, item] of Object.entries(stored.values)) {
+      if (!item || !Number.isFinite(item.value) || item.value < 0) continue;
+      const { mode, unit, value, recent } = item;
+      const validRecent = Array.isArray(recent) && recent.every(row => row && validId(row.id) &&
+        typeof row.occurredAt === 'string' && typeof row.body === 'string' &&
+        (mode === 'journal' || Number.isFinite(row.amount)) &&
+        isDateLabel(row.displayDate) && row.displayDate >= storedStart && row.displayDate <= stored.date);
+      if (sameDay) {
+        values[id] = { mode, unit, value };
+        if (validRecent) values[id].recent = recent;
+      } else if (validRecent) {
+        const overlapping = recent.filter(row => row.displayDate >= start && row.displayDate <= practiceDate);
+        if (overlapping.length) values[id] = { mode, unit, value: null, recent: overlapping };
+      }
+    }
+    return values;
   } catch (_) {}
   return {};
 }

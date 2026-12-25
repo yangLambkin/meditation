@@ -611,7 +611,7 @@ module.exports = function createPracticePage(screen = 'home') { return {
       if (emptyIds.has(item.practiceId)) return { ...item, revision, recent: [], value: 0 };
       const reuse = prior?.revision === revision && prior.mode === item.mode && prior.unit === item.unit;
       if (reuse) return { ...item, revision, recent: prior.recent, value: prior.value };
-      if (!cached) cached = customPracticeApi.getCachedTodayValues(owner, this.data.displayToday);
+      if (!cached) cached = customPracticeApi.getCachedTodayValues(owner, this.data.displayToday, { includePreviousDays: true });
       const saved = cached[item.practiceId];
       const compatible = saved && saved.mode === item.mode && saved.unit === item.unit;
       // An empty array confirms that the practice has no recent entries.
@@ -1113,11 +1113,14 @@ module.exports = function createPracticePage(screen = 'home') { return {
         const feed = practiceApi.getCachedHomeFeed(practiceAuth.getOwner(), this.data.displayToday);
         if (feed) {
           this._homeFeedRecords = feed.records.map(decorate);
-          this._todayCards = feed.cards || null;
-          if (this._customEntries?.every(item => item.recent !== null)) this.setData({ homeLoaded: true });
+          this._todayCards = feed.sameDay ? feed.cards || null : null;
+          if (feed.sameDay && this._customEntries?.every(item => item.recent !== null)) this.setData({ homeLoaded: true });
         }
       }
-      if (this.data.homeLoaded || this.data.recentRecords.length || this._customEntries?.some(item => item.recent?.length)) {
+      const hasCachedRecent = this._homeFeedRecords.some(record =>
+        record.displayDate >= this.data.recentStart && record.displayDate <= this.data.displayToday) ||
+        this._customEntries?.some(item => item.recent?.length);
+      if (this.data.homeLoaded || this.data.recentRecords.length || hasCachedRecent) {
         this.updateHomeRecords(this._homeFeedRecords);
       } else this.updateHomeCards();
     }

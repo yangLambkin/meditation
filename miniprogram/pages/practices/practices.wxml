@@ -58,7 +58,7 @@
           <text wx:if="{{recentRecords.length}}" class="caption home-records-hint">点击记录查看详情，长按可编辑或删除</text>
           <view class="home-day-group" wx:for="{{recentGroups}}" wx:for-item="group" wx:key="date">
             <view class="home-day-heading"><text class="home-day-label">{{group.label}}</text><text class="home-day-date">{{group.dateLabel}}</text></view>
-            <view wx:if="{{!group.records.length}}" class="home-today-empty"><text>{{customRecentLoading || homeLoading ? '正在读取最近记录…' : customError || homeError ? '今日记录尚未完整载入' : '今天还没有已上传的记录'}}</text></view>
+            <view wx:if="{{!group.records.length}}" class="home-today-empty"><text>{{customRecentLoading || homeLoading ? '正在读取今日记录…' : customError || homeError ? '今日记录尚未完整载入' : '今天还没有已上传的记录'}}</text></view>
             <view wx:else class="practice-record-list">
               <template is="practice-record-card" wx:for="{{group.records}}" wx:for-item="record" wx:key="key" data="{{record: record}}" />
             </view>

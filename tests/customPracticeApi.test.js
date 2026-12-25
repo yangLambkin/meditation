@@ -393,3 +393,35 @@ test('a quota-limited recent cache keeps totals without restoring an earlier jou
   save('新'.repeat(5000));
   assert.deepEqual(reopen().getCachedTodayValues(owner, date)[9], { mode: 'journal', unit: '条', value: 1 });
 });
+
+test('cross-day cached custom entries carry overlapping recent days without reusing previous totals', () => {
+  const { api, reopen } = client(cloud(() => ok([])));
+  const yesterday = '2026-12-14';
+  const today = '2026-12-15';
+  const rows = [
+    { id: 1, amount: 5, occurredAt: '2026-12-14 09:00:00', displayDate: '2026-12-14', body: '昨天' },
+    { id: 2, amount: 3, occurredAt: '2026-12-13 09:00:00', displayDate: '2026-12-13', body: '前天' },
+    { id: 3, amount: 2, occurredAt: '2026-12-12 09:00:00', displayDate: '2026-12-12', body: '大前天' }
+  ];
+  api.cacheTodayValues(owner, yesterday, [
+    { practiceId: 9, mode: 'count', unit: '遍', value: 5, recent: rows },
+    { practiceId: 10, mode: 'journal', unit: '条', value: 0, recent: [] },
+    { practiceId: 11, mode: 'count', unit: '页', value: 4 }
+  ]);
+  const next = reopen();
+  assert.deepEqual(next.getCachedTodayValues(owner, today), {});
+  assert.deepEqual(next.getCachedTodayValues(owner, today, { includePreviousDays: true }), {
+    9: { mode: 'count', unit: '遍', value: null, recent: rows.slice(0, 2) }
+  });
+  assert.deepEqual(next.getCachedTodayValues(owner, '2026-12-16', { includePreviousDays: true }), {
+    9: { mode: 'count', unit: '遍', value: null, recent: rows.slice(0, 1) }
+  });
+  assert.deepEqual(next.getCachedTodayValues(owner, '2026-12-17', { includePreviousDays: true }), {});
+  assert.deepEqual(next.getCachedTodayValues(owner, '2026-12-13', { includePreviousDays: true }), {});
+
+  // Writing a new day's cache must not pull previous-day entries into today's snapshot.
+  next.cacheTodayValues(owner, today, [{ practiceId: 10, mode: 'journal', unit: '条', value: 0, recent: [] }]);
+  assert.deepEqual(reopen().getCachedTodayValues(owner, today), {
+    10: { mode: 'journal', unit: '条', value: 0, recent: [] }
+  });
+});

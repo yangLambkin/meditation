@@ -93,8 +93,15 @@ test('restored custom rows respect the 02:00 cutoff, binding, visibility and cur
   const initialStorage = await confirmedStorage();
   const restored = options => home({ initialStorage, ...options });
   const hasRow = h => keys(h.page).includes('custom-9:1');
-  assert.ok(hasRow(restored({ now: '2026-11-01T01:59:59+08:00' })));
-  assert.ok(!hasRow(restored({ now: '2026-11-01T02:00:00+08:00' })));
+  const sameDay = restored({ now: '2026-11-01T01:59:59+08:00' });
+  assert.ok(hasRow(sameDay));
+  assert.equal(sameDay.page.data.homeCards.find(card => card.practiceId === 9).value, 1);
+  const nextDay = restored({ now: '2026-11-01T02:00:00+08:00' });
+  assert.ok(hasRow(nextDay), 'yesterday row remains visible across the 02:00 cutoff');
+  assert.equal(nextDay.page.data.homeLoaded, false);
+  assert.equal(nextDay.page.data.homeCards.find(card => card.practiceId === 9).loaded, false);
+  assert.equal(nextDay.page.data.homeCards.find(card => card.practiceId === 9).valueLabel, '—');
+  assert.ok(!hasRow(restored({ now: '2026-11-03T02:00:00+08:00' })), 'rows older than the 3-day window expire');
 
   const changed = restored({ customList: offline });
   changed.changeOwner({ ...changed.customApi.getOwner(), bindingVersion: 'v2' });

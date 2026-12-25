@@ -34,12 +34,26 @@ function client() {
 
 test('the complete system feed survives reopening for its practice day, including a confirmed empty feed', () => {
   const { api, reopen } = client();
+  const cards = [{ type: 'walking', value: 20, records: 1 }];
   assert.equal(api.getCachedHomeFeed(owner, date), null);
-  api.cacheHomeFeed(owner, date, records);
-  assert.deepEqual(reopen().getCachedHomeFeed(owner, date).records, records);
-  assert.equal(api.getCachedHomeFeed(owner, '2026-12-15'), null);
+  api.cacheHomeFeed(owner, date, records, cards);
+  const sameDay = reopen().getCachedHomeFeed(owner, date);
+  assert.equal(sameDay.sameDay, true);
+  assert.deepEqual(sameDay.records, records);
+  assert.deepEqual(sameDay.cards, cards);
+  for (const nextDate of ['2026-12-15', '2026-12-16']) {
+    const carried = reopen().getCachedHomeFeed(owner, nextDate);
+    assert.equal(carried.sameDay, false);
+    assert.equal(carried.date, date);
+    assert.deepEqual(carried.records, records);
+    assert.equal(carried.cards, undefined, 'previous-day totals must not carry over to a new day');
+  }
+  assert.equal(api.getCachedHomeFeed(owner, '2026-12-17'), null);
+  assert.equal(api.getCachedHomeFeed(owner, '2026-12-13'), null);
   api.cacheHomeFeed(owner, date, []);
-  assert.deepEqual(reopen().getCachedHomeFeed(owner, date).records, []);
+  const empty = reopen().getCachedHomeFeed(owner, date);
+  assert.equal(empty.sameDay, true);
+  assert.deepEqual(empty.records, []);
 });
 
 test('owner, binding and feature checks guard all feed storage operations', () => {

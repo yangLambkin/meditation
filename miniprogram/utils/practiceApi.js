@@ -2,7 +2,17 @@ const config = require('./practiceConfig.js');
 const auth = require('./practiceAuth.js');
 const TIMEOUT_MS = 10000;
 const GET_RETRY_DELAYS_MS = [300, 800];
+const DAY_MS = 24 * 60 * 60 * 1000;
 let mutationVersion = 0;
+
+function isDateLabel(date) {
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const timestamp = Date.parse(`${date}T00:00:00Z`);
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === date;
+}
+function addDays(date, days) {
+  return new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
+}
 
 function error(code, message, details = {}) {
   return Object.assign(new Error(message), { code }, details);
@@ -46,14 +56,20 @@ function getCachedHomeFeed(owner, practiceDate) {
   try {
     const key = homeFeedKey(owner);
     const stored = key && wx.getStorageSync(key);
-    if (!practiceDate || stored?.date !== practiceDate || !Array.isArray(stored.records)) return null;
+    if (!isDateLabel(practiceDate) || !isDateLabel(stored?.date) || !Array.isArray(stored.records)) return null;
+    const recentStart = addDays(practiceDate, -2);
+    if (stored.date < recentStart || stored.date > practiceDate) return null;
     if (!stored.records.every(row => row && row.id != null && typeof row.type === 'string' &&
       (row.content == null || typeof row.content === 'string') &&
       (row.reflection == null || typeof row.reflection === 'string'))) return null;
+    const sameDay = stored.date === practiceDate;
+    if (!sameDay) {
+      return { date: stored.date, records: stored.records, sameDay: false };
+    }
     const cards = stored.cards;
     if (cards && (!Array.isArray(cards) || !cards.every(card => card && typeof card.type === 'string' &&
         Number.isFinite(card.value) && Number.isFinite(card.records)))) return null;
-    return stored;
+    return { ...stored, sameDay: true };
   } catch (_) { return null; }
 }
 function clearHomeFeed(owner) {
