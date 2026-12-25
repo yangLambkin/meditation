@@ -51,7 +51,20 @@ function homeContextKey(today) {
   try { return JSON.stringify([practicePreferences.currentAccountKey(), ownerKey(), today]); }
   catch (_) { return null; }
 }
-function message(error, fallback) { return error && (error.userMessage || error.message) || fallback; }
+function sanitizeErrorMessage(text, fallback) {
+  if (typeof text !== 'string' || !text.trim()) return fallback;
+  if (/ERR_NETWORK_CHANGED|(?:cronet_error_code|errcode):-?21\b/i.test(text)) {
+    return '网络发生切换，连接已中断，请重试';
+  }
+  if (/ERR_INTERNET_DISCONNECTED|(?:cronet_error_code|errcode):-?106\b/i.test(text)) {
+    return '当前无网络连接，请检查网络后重试';
+  }
+  if (/^request:fail\b|cronet_error_code|ERR_NETWORK_|ERR_INTERNET_|ERR_CONNECTION_|ERR_TIMED_OUT|cloud\.callFunction:fail/i.test(text)) {
+    return '网络连接异常，请稍后重试';
+  }
+  return text;
+}
+function message(error, fallback) { return sanitizeErrorMessage(error && (error.userMessage || error.message), fallback); }
 function readFailure(error, fallback) {
   const code = error && error.code;
   if (['AUTH_REQUIRED', 'ACCOUNT_CHANGED', 'BINDING_INVALID', 'IDENTITY_MISMATCH'].includes(code)) {
@@ -260,11 +273,18 @@ module.exports = function createPracticePage(screen = 'home') { return {
       if (!this._visible) return;
       this.refreshPending();
       if (event && event.type === 'flush' && event.sent > 0 &&
-          practiceApi.sameOwner(event.owner, practiceAuth.getOwner()) && !this._savingSystem) this.refresh();
+          practiceApi.sameOwner(event.owner, practiceAuth.getOwner()) && !this._savingSystem) {
+        if (screen === 'home') this.refreshHome({ force: false, forceSystem: true });
+        else this.refresh();
+      }
     });
     this.refreshPending();
-    this.refresh();
-    if (screen === 'home') this.openRequestedPractice();
+    if (screen === 'home') {
+      if (this.data.enabled) this.refreshHome({ force: false });
+      this.openRequestedPractice();
+    } else {
+      this.refresh();
+    }
   },
   onHide() {
     if (this.data.showEntryPicker) this.closeEntryPicker();
@@ -388,70 +408,154 @@ module.exports = function createPracticePage(screen = 'home') { return {
       ...(this.data.dayStatsDate ? { dayStatsError: text, dayStatsFailure: failure } : {}) });
     return true;
   },
-  async refreshHome() {
+  systemMutationVersion() {
+    return `${practiceQueue.getConfirmationVersion?.() || 0}:${practiceApi.getMutationVersion?.() || 0}`;
+  },
+  async refreshHome({ force = true, forceSystem = false, forceCustom = false, customIds = null } = {}) {
+    if (!this.data.enabled || this._visible === false) return;
     this.syncDisplayDate();
     this.refreshTypeOptions(true);
-    const generation = this._generation = (this._generation || 0) + 1;
     const { displayToday: today, recentStart } = this.data;
     this._homePreferenceKey = visiblePracticeKey();
-    this.setData({ homeLoading: true, homeError: '', homeFailure: null,
-      todayLoading: true, todayError: '', todayFailure: null });
     this.refreshPending();
     if (!this._homeContextKey) {
+      this._generation = (this._generation || 0) + 1;
       const failure = readFailure(null, '当前账号信息无法读取，请稍后重试');
       this.setData({ homeLoading: false, todayLoading: false,
         homeError: failure.message, homeFailure: failure, todayError: failure.message, todayFailure: failure });
       return;
     }
     const account = ownerKey();
+    const owner = practiceAuth.getOwner();
     const withSystem = this.data.typeOptions.length > 1;
-    const readSystem = withSystem && !this._savingSystem;
     const version = practiceQueue.getConfirmationVersion?.() || 0;
+    const sysVersion = this.systemMutationVersion();
+    const systemDirty = forceSystem || (this._systemSyncedVersion !== null && sysVersion !== this._systemSyncedVersion);
+    const needFeed = withSystem && !this._savingSystem && (force || systemDirty || !this._systemFeedSynced || !!this.data.homeError);
+    const needSummary = withSystem && !this._savingSystem && (force || systemDirty || !this._systemSummarySynced || !!this.data.todayError);
+
+    const defRev = owner && customPracticeApi.getDefinitionRevision ? customPracticeApi.getDefinitionRevision(owner) : 0;
+    const needCustomList = !!owner && (force || forceCustom || !this._customSynced || !!this.data.customError ||
+      this._customSyncedDefRev !== defRev || !Array.isArray(this._customEntries));
+    const requestedCustomIds = Array.isArray(customIds) && customIds.length ? new Set(customIds) : null;
+    const staleCustomIds = !owner ? [] : (this._customEntries || []).filter(item =>
+      item.practiceId !== this._savingCustom?.practiceId && (
+        (requestedCustomIds && requestedCustomIds.has(item.practiceId)) ||
+        item.totalError ||
+        item.recent === null ||
+        !this._customSyncedEntries ||
+        this._customSyncedEntries.get(item.practiceId) !== customPracticeApi.getEntriesRevision(owner, item.practiceId)
+      )
+    ).map(item => item.practiceId);
+    const needCustom = !!owner && (needCustomList || staleCustomIds.length > 0);
+
+    if (!needFeed && !needSummary && !needCustom) {
+      this.updateHomeRecords(this._homeFeedRecords);
+      return;
+    }
+
+    const generation = force ? (this._generation = (this._generation || 0) + 1) : (this._generation || (this._generation = 1));
+    const systemGen = (needFeed || needSummary) ? (this._systemGen = (this._systemGen || 0) + 1) : this._systemGen;
+    const customGen = needCustom ? (this._customGen = (this._customGen || 0) + 1) : this._customGen;
+    const loadingPatch = {};
+    if (needFeed) Object.assign(loadingPatch, { homeLoading: true, homeError: '', homeFailure: null });
+    if (needSummary) Object.assign(loadingPatch, { todayLoading: true, todayError: '', todayFailure: null });
+    else if (!withSystem) loadingPatch.todayLoading = false;
+    if (Object.keys(loadingPatch).length) this.setData(loadingPatch);
+
     // A confirmed upload (including a sitting mirror while this tab was hidden)
     // changes both the feed and totals. Join these reads only after a write.
-    const paired = readSystem && version !== (this._feedVersion || 0);
-    const custom = this.loadHomeCustomPractices(generation);
-    const summary = readSystem && this.loadTodaySummary(generation, today, paired);
-    if (!readSystem) this.setData({ todayLoading: false });
-    const feed = readSystem && this.loadHomeFeed(generation, recentStart, today);
+    const paired = needFeed && needSummary && version !== (this._feedVersion || 0);
+    const custom = needCustom && this.loadHomeCustomPractices(generation, customGen, {
+      refreshList: needCustomList,
+      forceAllEntries: force || forceCustom,
+      targetIds: needCustomList ? null : staleCustomIds
+    });
+    const summary = needSummary && this.loadTodaySummary(generation, systemGen, today, paired);
+    const feed = needFeed && this.loadHomeFeed(generation, systemGen, recentStart, today);
     const [records, cards] = await Promise.all([feed, paired && summary]);
     if (!this.homeRequestCurrent(generation, account)) return;
-    if (!this._savingSystem) {
-      if (records) this._homeFeedRecords = records.decorated;
-      if (cards) this._todayCards = cards;
+    const systemCurrent = systemGen === this._systemGen;
+    if (systemCurrent && !this._savingSystem) {
+      if (records) {
+        this._homeFeedRecords = records.decorated;
+        this._homeFeedRaw = records.raw;
+        this._systemFeedSynced = true;
+      }
+      if (cards) {
+        this._todayCards = cards;
+        this._systemSummarySynced = true;
+      }
       if (records && cards) this._feedVersion = version;
-      if (this.data.homeLoaded || this.data.recentRecords.length) this.updateHomeRecords(this._homeFeedRecords);
+      if ((records || cards) && (this.data.homeLoaded || this.data.recentRecords.length)) {
+        this.updateHomeRecords(this._homeFeedRecords);
+      }
     }
-    if (paired) this.setData({ todayLoading: false });
+    if (paired && systemCurrent) this.setData({ todayLoading: false });
     // Without a snapshot, publish the first complete list in one pass.
-    await custom;
+    if (custom) await custom;
     if (!this.homeRequestCurrent(generation, account)) return;
-    this.updateHomeRecords(this._homeFeedRecords, { homeLoading: false, customRecentLoading: false,
-      homeLoaded: withSystem ? !!records || this.data.homeLoaded : !this.data.customError });
-    const totals = await summary;
-    if (records && !this._savingSystem && this.homeRequestCurrent(generation, account) &&
+    const settlePatch = {};
+    if (needFeed && systemGen === this._systemGen) settlePatch.homeLoading = false;
+    if (needCustom && customGen === this._customGen) settlePatch.customRecentLoading = false;
+    if (needFeed && systemGen === this._systemGen || needCustom && customGen === this._customGen) {
+      settlePatch.homeLoaded = withSystem ? !!records || this.data.homeLoaded : !this.data.customError;
+    }
+    this.updateHomeRecords(this._homeFeedRecords, settlePatch);
+    const totals = summary ? await summary : null;
+    if (!this.homeRequestCurrent(generation, account) || systemGen !== this._systemGen) return;
+    if (totals && !this._savingSystem) this._systemSummarySynced = true;
+    if ((needFeed || needSummary) && !this._savingSystem &&
+        (!needFeed || !!records) && (!needSummary || !!totals) &&
+        !this.data.homeError && !this.data.todayError &&
+        sysVersion === this.systemMutationVersion()) {
+      this._systemSyncedVersion = sysVersion;
+      this._feedVersion = version;
+    }
+    const rawToCache = records ? records.raw : this._homeFeedRaw;
+    const totalsToCache = totals || this._todayCards;
+    if ((records || totals) && rawToCache && !this._savingSystem &&
         version === (practiceQueue.getConfirmationVersion?.() || 0)) {
-      practiceApi.cacheHomeFeed(practiceAuth.getOwner(), today, records.raw, totals);
+      practiceApi.cacheHomeFeed(practiceAuth.getOwner(), today, rawToCache, totalsToCache || undefined);
     }
   },
-  async loadHomeCustomPractices(generation) {
+  async loadHomeCustomPractices(generation, customGen, { refreshList = true, forceAllEntries = true, targetIds = null } = {}) {
     const owner = practiceAuth.getOwner();
     if (!owner) return;
     const account = ownerKey();
-    const current = () => this.homeRequestCurrent(generation, account) && !this.data.homeFailure?.requiresBinding;
+    const current = () => customGen === this._customGen && this.homeRequestCurrent(generation, account) && !this.data.homeFailure?.requiresBinding;
     const practiceDate = this.data.displayToday;
     const calendarDate = dateUtil.getCalendarDate();
     this.setData({ customError: '', customBindingRequired: false, customRecentLoading: true });
     try {
-      const practices = await customPracticeApi.list(owner, 'active', { refresh: true });
-      if (!current()) return;
-      const emptyIds = new Set(practices.filter(item => item.recordCount === 0).map(item => item.id));
-      const entries = this.homeCustomEntries(owner, practices, emptyIds);
-      this._customEntries = entries;
-      customPracticeApi.cacheTodayValues(owner, practiceDate, entries.filter(item => emptyIds.has(item.practiceId)));
-      if (this.data.recentRecords.length) this.updateHomeRecords(this._homeFeedRecords);
-      else this.updateHomeCards();
-      const toLoad = entries.filter(item => !emptyIds.has(item.practiceId) && item.practiceId !== this._savingCustom?.practiceId);
+      let entries = this._customEntries || [];
+      let emptyIds = new Set();
+      let syncedDefRev = customPracticeApi.getDefinitionRevision ? customPracticeApi.getDefinitionRevision(owner) : 0;
+      if (refreshList) {
+        const practices = await customPracticeApi.list(owner, 'active', { refresh: true });
+        if (!current()) return;
+        syncedDefRev = customPracticeApi.getDefinitionRevision ? customPracticeApi.getDefinitionRevision(owner) : 0;
+        emptyIds = new Set(practices.filter(item => item.recordCount === 0).map(item => item.id));
+        entries = this.homeCustomEntries(owner, practices, emptyIds);
+        this._customEntries = entries;
+        if (!this._customSyncedEntries) this._customSyncedEntries = new Map();
+        entries.filter(item => emptyIds.has(item.practiceId)).forEach(item => {
+          this._customSyncedEntries.set(item.practiceId, item.revision);
+        });
+        customPracticeApi.cacheTodayValues(owner, practiceDate, entries.filter(item => emptyIds.has(item.practiceId)));
+        if (this.data.recentRecords.length) this.updateHomeRecords(this._homeFeedRecords);
+        else this.updateHomeCards();
+      } else {
+        if (!this._customSyncedEntries) this._customSyncedEntries = new Map();
+      }
+      const targetSet = Array.isArray(targetIds) ? new Set(targetIds) : null;
+      const toLoad = entries.filter(item => {
+        if (emptyIds.has(item.practiceId) || item.practiceId === this._savingCustom?.practiceId) return false;
+        if (forceAllEntries) return true;
+        if (targetSet) return targetSet.has(item.practiceId);
+        return item.totalError || item.recent === null ||
+          this._customSyncedEntries.get(item.practiceId) !== item.revision;
+      });
       for (let start = 0; start < toLoad.length; start += CUSTOM_READ_BATCH_SIZE) {
         const batch = toLoad.slice(start, start + CUSTOM_READ_BATCH_SIZE);
         const rows = await Promise.all(batch.map(item =>
@@ -461,8 +565,12 @@ module.exports = function createPracticePage(screen = 'home') { return {
           })));
         if (!current()) return;
         // A confirmed write can overtake a read started before the editor closed.
-        if (batch.some(item => item.revision !== customPracticeApi.getEntriesRevision(owner, item.practiceId))) {
-          return this.refreshHome();
+        const overtaken = batch.filter(item => item.revision !== customPracticeApi.getEntriesRevision(owner, item.practiceId));
+        if (overtaken.length) {
+          overtaken.forEach(item => {
+            item.revision = customPracticeApi.getEntriesRevision(owner, item.practiceId);
+          });
+          return this.refreshHome({ force: false, customIds: overtaken.map(item => item.practiceId) });
         }
         batch.forEach((item, index) => {
           // The read can already include a write whose reply is still in flight.
@@ -472,6 +580,7 @@ module.exports = function createPracticePage(screen = 'home') { return {
           if (records) {
             item.recent = records;
             item.value = records.reduce((value, row) => value + (row.displayDate === practiceDate ? row.amount ?? 1 : 0), 0);
+            this._customSyncedEntries.set(item.practiceId, item.revision);
           }
         });
         customPracticeApi.cacheTodayValues(owner, practiceDate, batch.filter(item => item.practiceId !== this._savingCustom?.practiceId));
@@ -479,6 +588,10 @@ module.exports = function createPracticePage(screen = 'home') { return {
         else this.updateHomeCards();
       }
       const customError = entries.some(item => item.totalError) ? '部分自定义功课的记录和今日累计未能刷新。' : '';
+      if (!customError) {
+        this._customSynced = true;
+        if (refreshList) this._customSyncedDefRev = syncedDefRev;
+      }
       this.setData({ customError });
     } catch (error) {
       if (!current()) return;
@@ -537,6 +650,14 @@ module.exports = function createPracticePage(screen = 'home') { return {
     // confirmed values visible until their replacements have arrived.
     this._homeContextKey = context;
     this._generation = (this._generation || 0) + 1;
+    this._systemGen = (this._systemGen || 0) + 1;
+    this._customGen = (this._customGen || 0) + 1;
+    this._systemFeedSynced = false;
+    this._systemSummarySynced = false;
+    this._systemSyncedVersion = null;
+    this._customSynced = false;
+    this._customSyncedDefRev = null;
+    this._customSyncedEntries = new Map();
     const homeRecentDays = 3;
     const recentStart = practiceDay.getPracticeDate(timestamp - (homeRecentDays - 1) * DAY_MS);
     const [, month, day] = today.split('-').map(Number);
@@ -544,6 +665,7 @@ module.exports = function createPracticePage(screen = 'home') { return {
     this._addedToday = new Map();
     if (!context || this._formOwner !== ownerKey()) this._savingSystem = null;
     this._homeFeedRecords = [];
+    this._homeFeedRaw = null;
     this._homeRecordsByKey = new Map();
     this._customEntries = null;
     if (!context || !customPracticeApi.sameOwner(this.data.recordContext?.owner, practiceAuth.getOwner())) {
@@ -633,14 +755,14 @@ module.exports = function createPracticePage(screen = 'home') { return {
     if (generation !== this._generation || account !== ownerKey()) return false;
     if (!this._homeContextKey) return false;
     if (this._homeContextKey !== homeContextKey(practiceDay.getPracticeDate()) || this._homePreferenceKey !== visiblePracticeKey()) {
-      this.refreshHome();
+      this.refreshHome({ force: false });
       return false;
     }
     return true;
   },
-  async loadHomeFeed(generation, startDate, endDate) {
+  async loadHomeFeed(generation, systemGen, startDate, endDate) {
     const account = ownerKey();
-    const current = () => this.homeRequestCurrent(generation, account);
+    const current = () => systemGen === this._systemGen && this.homeRequestCurrent(generation, account);
     const records = [], seen = new Set(), cursors = new Set();
     let cursor = '';
     try {
@@ -668,9 +790,13 @@ module.exports = function createPracticePage(screen = 'home') { return {
           practiceApi.clearHomeFeed(practiceAuth.getOwner());
           customPracticeApi.invalidateBinding(practiceAuth.getOwner(), error);
           this._homeFeedRecords = [];
+          this._homeFeedRaw = null;
           this._homeRecordsByKey.clear();
           this._addedToday.clear();
           this._customEntries = [];
+          this._systemFeedSynced = false;
+          this._systemSummarySynced = false;
+          this._customSynced = false;
           this.updateHomeCards();
           this.setData({ homeLoaded: false, records: [], recentRecords: [], recentGroups: [], detail: null });
         }
@@ -678,9 +804,9 @@ module.exports = function createPracticePage(screen = 'home') { return {
       }
     }
   },
-  async loadTodaySummary(generation, today, paired) {
+  async loadTodaySummary(generation, systemGen, today, paired) {
     const account = ownerKey();
-    const current = () => this.homeRequestCurrent(generation, account);
+    const current = () => systemGen === this._systemGen && this.homeRequestCurrent(generation, account);
     try {
       const summary = unpack(await practiceApi.summary({ startDate: today, endDate: today, type: 'all', dayStartHour: 2 }));
       if (!current() || this._savingSystem) return;
@@ -695,6 +821,7 @@ module.exports = function createPracticePage(screen = 'home') { return {
         const todayFailure = readFailure(error, '今日累计暂时无法读取，请稍后重试。');
         if (todayFailure.requiresBinding) {
           this._todayCards = null;
+          this._systemSummarySynced = false;
           this.updateHomeCards();
         }
         this.setData({ todayError: message(error, '今日累计暂时无法读取，请重试'), todayFailure });
@@ -738,27 +865,40 @@ module.exports = function createPracticePage(screen = 'home') { return {
     const entry = event?.detail?.entry;
     this._savingCustom = null;
     if (!context) return;
+    let applied = false;
     if (entry && context.practice.id === entry.practiceId) {
-      this.applyCustomEntryChange(context.owner, entry.practiceId, entry.id, entry);
+      applied = this.applyCustomEntryChange(context.owner, entry.practiceId, entry.id, entry);
     }
     this.closeRecordForm();
     wx.showToast({ title: context.entry ? '已更新' : '已保存', icon: 'success' });
+    if (screen === 'home') {
+      if (applied && this._customSynced && !this.data.customError) return;
+      return this.refreshHome({ force: false, ...(entry ? { customIds: [context.practice.id] } : { forceCustom: true }) });
+    }
     return this.refresh();
   },
   applyCustomEntryChange(owner, practiceId, entryId, entry) {
     if (screen !== 'home' || !customPracticeApi.sameOwner(owner, practiceAuth.getOwner()) ||
-        this._homeContextKey !== homeContextKey(practiceDay.getPracticeDate())) return;
+        this._homeContextKey !== homeContextKey(practiceDay.getPracticeDate())) return false;
     // Advance the revision with the confirmed row so a refresh keeps the other entries visible.
     const item = this._customEntries?.find(practice => practice.practiceId === practiceId);
+    let complete = false;
     if (item) {
+      const hadCompleteSnapshot = item.value != null && Array.isArray(item.recent) && !item.totalError;
       Object.assign(item, customPracticeApi.mergeRecentEntry(item, this.data.displayToday, entryId, entry),
         { revision: customPracticeApi.getEntriesRevision(owner, practiceId) });
       if (item.value == null) {
         this._addedToday.set(item.type, item.recent.reduce((sum, row) =>
           row.displayDate === this.data.displayToday ? sum + (row.amount ?? 1) : sum, 0));
+      } else if (hadCompleteSnapshot && Array.isArray(item.recent)) {
+        if (!this._customSyncedEntries) this._customSyncedEntries = new Map();
+        this._customSyncedEntries.set(practiceId, item.revision);
+        customPracticeApi.cacheTodayValues(owner, this.data.displayToday, [item]);
+        complete = true;
       }
     }
     this.updateHomeRecords(this._homeFeedRecords);
+    return complete;
   },
   openPracticeCard(event) {
     if (this._savingCustom || this._savingSystem) return wx.showToast({ title: '上一条功课正在保存', icon: 'none' });
@@ -1433,11 +1573,13 @@ module.exports = function createPracticePage(screen = 'home') { return {
     const id = result?.createdIds?.[this._formTaskId];
     const saving = this._savingSystem;
     this._savingSystem = null;
-    if (!saving || !id) return;
-    const row = decorate({ ...payload, type: saving.type, id });
-    if (this._homeFeedRecords.some(item => item.key === row.key)) return;
+    if (!saving || !id) return false;
+    const rawRow = { ...payload, type: saving.type, id };
+    const row = decorate(rawRow);
+    if (this._homeFeedRecords.some(item => item.key === row.key)) return false;
     this._homeFeedRecords = [row, ...this._homeFeedRecords].sort((a, b) =>
       b.displayDate.localeCompare(a.displayDate) || b.occurredAt.localeCompare(a.occurredAt));
+    if (Array.isArray(this._homeFeedRaw)) this._homeFeedRaw = [rawRow, ...this._homeFeedRaw];
     if (row.displayDate === this.data.displayToday) {
       const card = this._todayCards?.find(item => item.type === row.type);
       if (card) {
@@ -1449,7 +1591,9 @@ module.exports = function createPracticePage(screen = 'home') { return {
     // If the queue also sent other writes, wait for the full refresh instead.
     if (result.sent === 1 && this.data.homeLoaded && this._todayCards) {
       practiceApi.cacheHomeFeed(practiceAuth.getOwner(), this.data.displayToday, this._homeFeedRecords, this._todayCards);
+      return true;
     }
+    return false;
   },
   async saveForm() {
     if (!this.data.showForm || this.data.formBusy) return;
@@ -1489,12 +1633,26 @@ module.exports = function createPracticePage(screen = 'home') { return {
         return;
       }
       const closed = { showForm: false, formPending: false, formBusy: false };
+      let confirmedInPlace = false;
       if (this._savingSystem) {
-        this.confirmSystemRecord(result, payload);
+        confirmedInPlace = this.confirmSystemRecord(result, payload);
         this.updateHomeRecords(this._homeFeedRecords, closed);
       } else this.setData(closed);
       wx.showToast({ title: this.data.formEditing ? '已更新' : '已记录', icon: 'success' });
-      await this.refresh();
+      if (screen === 'home') {
+        const outsideWindow = !this.data.formEditing && payload &&
+          practiceDay.getRecordDisplayDate(payload) < this.data.recentStart;
+        const alreadyFresh = (confirmedInPlace || (outsideWindow && result?.sent === 1)) &&
+          this._systemFeedSynced && this._systemSummarySynced && !this.data.homeError && !this.data.todayError;
+        if (alreadyFresh) {
+          this._systemSyncedVersion = this.systemMutationVersion();
+          this._feedVersion = practiceQueue.getConfirmationVersion?.() || 0;
+        } else {
+          await this.refreshHome({ force: false, forceSystem: true });
+        }
+      } else {
+        await this.refresh();
+      }
     } catch (error) { if (currentForm()) this.showFormFailure(error, '暂未上传，填写内容已保留，请重试'); }
     finally { if (this._formRequestId === formRequestId) this.setData({ formBusy: false }); this.refreshPending(); }
   },
@@ -1550,7 +1708,8 @@ module.exports = function createPracticePage(screen = 'home') { return {
     }
     if (owner !== ownerKey()) return true;
     this.refreshPending();
-    await this.refresh();
+    if (screen === 'home') await this.refreshHome({ force: false, forceSystem: true });
+    else await this.refresh();
     return failed || this.data.pending.some(task => task.kind === 'mirror' &&
       (task.sourceId === sourceId || task.identity && task.identity.recordId === sourceId));
   },
@@ -1640,12 +1799,13 @@ module.exports = function createPracticePage(screen = 'home') { return {
         return;
       }
       let pending = false;
+      let customApplied = false;
       if (record.practiceId) {
         const context = this.currentCustomRecord(record);
         if (!context || !this.findRecord(record.key)?.canDelete) return;
         await deleteCustomEntry(context.owner, record);
         if (owner !== ownerKey() || this._visible === false) return;
-        this.applyCustomEntryChange(context.owner, record.practiceId, record.id, null);
+        customApplied = this.applyCustomEntryChange(context.owner, record.practiceId, record.id, null);
       } else {
         const task = await practiceQueue.enqueuePractice({ type: record.type, operation: 'delete', recordId: record.id, payload: {}, requestId: uniqueId() });
         await practiceQueue.flush({ manual: true });
@@ -1654,7 +1814,17 @@ module.exports = function createPracticePage(screen = 'home') { return {
       }
       this.setData({ detail: null });
       wx.showToast({ title: pending ? '删除待上传，已保留本机' : '已删除', icon: pending ? 'none' : 'success' });
-      await this.refresh();
+      if (screen === 'home') {
+        if (record.practiceId) {
+          if (!(customApplied && this._customSynced && !this.data.customError)) {
+            await this.refreshHome({ force: false, customIds: [record.practiceId] });
+          }
+        } else {
+          await this.refreshHome({ force: false, forceSystem: true });
+        }
+      } else {
+        await this.refresh();
+      }
     } catch (error) {
       if (owner !== ownerKey() || this._visible === false) return;
       wx.showToast({ title: message(error, '删除尚未完成，请重试'), icon: 'none' });

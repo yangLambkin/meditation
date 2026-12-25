@@ -52,9 +52,9 @@
       <view class="home-section-heading"><text class="home-section-title">最近三天记录</text><button size="mini" class="section-records-entry" bindtap="openRecords" data-view="detail" hover-class="section-records-entry-hover" aria-label="查看功课明细与统计"><text>明细与统计</text><view class="section-records-arrow" aria-hidden="true"></view></button></view>
       <block wx:if="{{typeOptions.length > 1 || homeCards.length}}">
         <view wx:if="{{(homeLoading || customRecentLoading) && !homeLoaded && !recentRecords.length && !homeError}}" class="empty-state home-loading">正在读取最近记录…</view>
-        <template wx:if="{{homeError}}" is="read-failure" data="{{failure: homeFailure, scope: 'home'}}" />
+        <template wx:if="{{homeError && (homeFailure.requiresBinding || (!homeLoaded && !recentRecords.length))}}" is="read-failure" data="{{failure: homeFailure, scope: 'home'}}" />
         <block wx:if="{{homeLoaded || recentRecords.length}}">
-          <text wx:if="{{homeError}}" class="caption">刷新失败，以下为上次读取的记录</text>
+          <view wx:if="{{homeError && !homeFailure.requiresBinding}}" class="home-stats-error home-recent-error"><text>刷新失败，以下为上次读取的记录。{{homeFailure.message}}</text><button class="inline-button" bindtap="handleReadFailure" data-scope="home">{{homeFailure.actionText}}</button></view>
           <text wx:if="{{recentRecords.length}}" class="caption home-records-hint">点击记录查看详情，长按可编辑或删除</text>
           <view class="home-day-group" wx:for="{{recentGroups}}" wx:for-item="group" wx:key="date">
             <view class="home-day-heading"><text class="home-day-label">{{group.label}}</text><text class="home-day-date">{{group.dateLabel}}</text></view>

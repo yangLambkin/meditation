@@ -137,38 +137,45 @@ test('first home reads distinguish pending totals and records from successful em
   assert.equal(h.page.data.homeLoading, false);
 });
 
-test('same-day refresh and tab return retain loaded totals and records in every rendered update', async () => {
-  for (const action of ['refresh', 'onShow']) {
-    const feed = deferred(), summary = deferred();
-    let reloading = false;
-    const h = createHome({
-      feed: () => reloading ? feed.promise : { records: [record(1)] },
-      summary: () => reloading ? summary.promise : { totals: [{ type: 'walking', totalValue: 20 }] }
-    });
-    h.page.onShow();
-    await settle();
-    if (action === 'onShow') h.page.onHide();
-    reloading = true;
-    const snapshots = observeData(h.page);
-    const refreshing = h.page[action]();
-    assert.equal(h.calls.feed.length, 2, `${action}: still revalidate the recent feed`);
-    assert.equal(h.calls.summary.length, 2, `${action}: still revalidate today's totals`);
-    assert.equal(h.page.data.homeLoading, true, action);
-    assert.equal(h.page.data.todayLoading, true, action);
-    assertRetainedHome(snapshots, [20], [1], `${action}: pending`);
-    summary.resolve({ totals: [{ type: 'walking', totalValue: 28 }] });
-    await settle();
-    assert.equal(h.page.data.homeCards.find(item => item.type === 'walking').value, 28, action);
-    assert.equal(h.page.data.recentRecords[0].id, 1, 'the feed remains visible until its replacement completes');
-    feed.resolve({ records: [record(2)] });
-    await refreshing;
-    await settle();
-    assertRetainedHome(snapshots, [20, 28], [1, 2], action);
-    assert.equal(h.page.data.recentRecords[0].id, 2, action);
-    assert.equal(h.page.data.homeLoading, false, action);
-    assert.equal(h.page.data.todayLoading, false, action);
-    h.page.onHide();
-  }
+test('same-day refresh retains loaded totals and records while unchanged tab return reuses them without refetching', async () => {
+  const feed = deferred(), summary = deferred();
+  let reloading = false;
+  const h = createHome({
+    feed: () => reloading ? feed.promise : { records: [record(1)] },
+    summary: () => reloading ? summary.promise : { totals: [{ type: 'walking', totalValue: 20 }] }
+  });
+  h.page.onShow();
+  await settle();
+  h.page.onHide();
+  reloading = true;
+  h.page.onShow();
+  await settle();
+  assert.equal(h.calls.feed.length, 1, 'unchanged onShow should not refetch feed');
+  assert.equal(h.calls.summary.length, 1, 'unchanged onShow should not refetch summary');
+  assert.equal(h.page.data.homeLoading, false);
+  assert.equal(h.page.data.todayLoading, false);
+  assert.equal(h.page.data.homeCards.find(item => item.type === 'walking').value, 20);
+  assert.equal(h.page.data.recentRecords[0].id, 1);
+
+  const snapshots = observeData(h.page);
+  const refreshing = h.page.refresh();
+  assert.equal(h.calls.feed.length, 2, 'explicit refresh still revalidates the recent feed');
+  assert.equal(h.calls.summary.length, 2, 'explicit refresh still revalidates today’s totals');
+  assert.equal(h.page.data.homeLoading, true);
+  assert.equal(h.page.data.todayLoading, true);
+  assertRetainedHome(snapshots, [20], [1], 'refresh: pending');
+  summary.resolve({ totals: [{ type: 'walking', totalValue: 28 }] });
+  await settle();
+  assert.equal(h.page.data.homeCards.find(item => item.type === 'walking').value, 28);
+  assert.equal(h.page.data.recentRecords[0].id, 1, 'the feed remains visible until its replacement completes');
+  feed.resolve({ records: [record(2)] });
+  await refreshing;
+  await settle();
+  assertRetainedHome(snapshots, [20, 28], [1, 2], 'refresh');
+  assert.equal(h.page.data.recentRecords[0].id, 2);
+  assert.equal(h.page.data.homeLoading, false);
+  assert.equal(h.page.data.todayLoading, false);
+  h.page.onHide();
 });
 
 test('a refresh retains the complete previous feed until every replacement page arrives', async () => {
@@ -193,34 +200,27 @@ test('a refresh retains the complete previous feed until every replacement page 
   assert.equal(h.page.data.homeLoaded, true);
 });
 
-test('tab return immediately filters cached all-practice results using the latest visibility preferences', async () => {
-  const feed = deferred(), summary = deferred();
-  let reloading = false;
+test('tab return immediately filters cached all-practice results using the latest visibility preferences without extra reads', async () => {
   const h = createHome({ hiddenTypes: ['walking'],
-    feed: () => reloading ? feed.promise : { records: [record(1), record(2, 'kindness')] },
-    summary: () => reloading ? summary.promise : { totals: [
+    feed: () => ({ records: [record(1), record(2, 'kindness')] }),
+    summary: () => ({ totals: [
       { type: 'walking', totalValue: 20 }, { type: 'kindness', totalValue: 3 }
-    ] }
+    ] })
   });
   h.page.onShow();
   await settle();
   assert.deepEqual(plain(h.page.data.recentRecords.map(item => item.type)), ['kindness']);
   h.page.onHide();
   h.preferences.saveHiddenTypes(['kindness']);
-  reloading = true;
   h.page.onShow();
+  await settle();
   assert.equal(h.page.data.homeCards.some(item => item.type === 'kindness'), false);
   assert.equal(h.page.data.homeCards.find(item => item.type === 'walking').value, 20, 'restored cards use previously loaded totals');
   assert.deepEqual(plain(h.page.data.recentRecords.map(item => item.id)), [1], 'restored practices use the complete cached feed');
   assert.equal(h.page.data.todayLoaded, true);
   assert.equal(h.page.data.homeLoaded, true);
-  assert.equal(h.calls.feed.length, 2);
-  assert.equal(h.calls.summary.length, 2);
-  feed.resolve({ records: [record(3)] });
-  summary.resolve({ totals: [{ type: 'walking', totalValue: 25 }] });
-  await settle();
-  assert.equal(h.page.data.homeCards.find(item => item.type === 'walking').value, 25);
-  assert.deepEqual(plain(h.page.data.recentRecords.map(item => item.id)), [3]);
+  assert.equal(h.calls.feed.length, 1);
+  assert.equal(h.calls.summary.length, 1);
   h.page.onHide();
 });
 
@@ -596,7 +596,20 @@ test('invalidating definitions hides stale personal cards while keeping same-acc
 
 test('returning from settings shows newly created custom cards even when every built-in practice is hidden', async () => {
   const definitions = [];
-  const h = createHome({ hiddenTypes: types, customList: () => definitions });
+  const h = createHome({ hiddenTypes: types, customList: () => definitions,
+    customRequest: ({ action, practiceId, payload }) => {
+      if (action === 'createPractice') {
+        const created = { id: payload.name === '读经' ? 11 : 12, ...payload };
+        definitions.push(created);
+        return created;
+      }
+      if (action === 'updatePractice') {
+        const target = definitions.find(item => item.id === practiceId);
+        if (payload.archived) target.archivedAt = '2026-10-31';
+        return target;
+      }
+      return [];
+    } });
   let todayValue = 0;
   h.customApi.recentEntries = async () => personalRows(todayValue);
   const cardIds = () => plain(h.page.data.homeCards.map(card => card.practiceId));
@@ -606,7 +619,8 @@ test('returning from settings shows newly created custom cards even when every b
   await settle();
   assert.deepEqual(cardIds(), []);
   h.page.onHide();
-  definitions.push({ id: 11, name: '读经', unit: '遍' }, { id: 12, name: '晚课日记', unit: null });
+  await h.customApi.save(owner, { action: 'createPractice', payload: { name: '读经', unit: '遍' } });
+  await h.customApi.save(owner, { action: 'createPractice', payload: { name: '晚课日记', unit: null } });
   h.customApi.setPracticeVisible(owner, 12, false);
   h.page.onShow();
   await settle();
@@ -617,7 +631,7 @@ test('returning from settings shows newly created custom cards even when every b
   h.page.closeRecordForm();
 
   h.page.onHide();
-  definitions[0].archivedAt = '2026-10-31';
+  await h.customApi.save(owner, { action: 'updatePractice', practiceId: 11, payload: { archived: true } });
   h.customApi.setPracticeVisible(owner, 12, true);
   h.page.onShow();
   await settle();
@@ -1053,7 +1067,8 @@ test('home template shows interactive daily cards, a three-day records heading a
   assert.match(home, /recentGroups/);
   assert.match(home, /wx:elif="{{todayError && !todayFailure\.requiresBinding}}"[^\n]+data-scope="today"/);
   assert.match(home, /wx:if="{{customError && !customBindingRequired}}"[^\n]+bindtap="refresh"/);
-  assert.match(home, /wx:if="{{homeError}}" is="read-failure"[^\n]+scope: 'home'/);
+  assert.match(home, /wx:if="{{homeError && \(homeFailure\.requiresBinding \|\| \(!homeLoaded && !recentRecords\.length\)\)}}" is="read-failure"[^\n]+scope: 'home'/);
+  assert.match(home, /wx:if="{{homeError && !homeFailure\.requiresBinding}}" class="home-stats-error home-recent-error"[^\n]+data-scope="home"/);
   assert.match(home, /<text class="home-section-title">最近三天记录<\/text>/);
   assert.match(home, /点击记录查看详情，长按可编辑或删除/);
   assert.doesNotMatch(home, /今天的记录/);
@@ -1319,4 +1334,132 @@ test('an unreadable current account cannot reuse confirmed home data or start un
   assert.match(h.page.data.todayError, /账号信息无法读取/);
   assert.equal(h.page.data.homeLoading, false);
   assert.equal(h.page.data.todayLoading, false);
+});
+
+test('strategy A: unchanged onShow performs zero network reads across system and custom practices while pull-to-refresh forces full sync', async () => {
+  const entryCalls = [];
+  const h = createHome({
+    feed: () => ({ records: [record(1)] }),
+    summary: () => ({ totals: [{ type: 'walking', totalValue: 20 }] }),
+    customList: () => [
+      { id: 3, name: '禅拍', unit: '分钟', recordCount: 1 },
+      { id: 4, name: '供灯', unit: '盏', recordCount: 1 }
+    ],
+    customRequest: ({ action, practiceId }) => {
+      assert.equal(action, 'entries');
+      entryCalls.push(practiceId);
+      return { records: personalRows(practiceId === 3 ? 41 : 42), total: 1, pageSize: 100 };
+    }
+  });
+  h.page.onShow();
+  await settle();
+  assert.equal(h.calls.feed.length, 1);
+  assert.equal(h.calls.summary.length, 1);
+  assert.equal(h.calls.customList.length, 1);
+  assert.deepEqual(entryCalls, [3, 4]);
+
+  h.page.onHide();
+  h.page.onShow();
+  await settle();
+  assert.equal(h.calls.feed.length, 1);
+  assert.equal(h.calls.summary.length, 1);
+  assert.equal(h.calls.customList.length, 1);
+  assert.deepEqual(entryCalls, [3, 4]);
+
+  await h.page.onPullDownRefresh();
+  assert.equal(h.calls.feed.length, 2);
+  assert.equal(h.calls.summary.length, 2);
+  assert.equal(h.calls.customList.length, 2);
+  assert.deepEqual(entryCalls, [3, 4, 3, 4]);
+  h.page.onHide();
+});
+
+test('system changes while hidden refresh only system data and single custom entry changes refresh only that practice', async () => {
+  const entryCalls = [];
+  let custom3Value = 10;
+  const h = createHome({
+    feed: () => ({ records: [record(1)] }),
+    summary: () => ({ totals: [{ type: 'walking', totalValue: 20 }] }),
+    customList: () => [
+      { id: 3, name: '禅拍', unit: '分钟', recordCount: 1 },
+      { id: 4, name: '供灯', unit: '盏', recordCount: 1 }
+    ],
+    customRequest: ({ action, practiceId }) => {
+      if (action === 'entries') {
+        entryCalls.push(practiceId);
+        return { records: personalRows(practiceId === 3 ? custom3Value : 42), total: 1, pageSize: 100 };
+      }
+      if (action === 'updateEntry') {
+        custom3Value = 25;
+        return { id: 1, practiceId: 3, amount: 25, body: '', occurredAt: '2026-10-31 10:00:00' };
+      }
+      return true;
+    },
+    queueFactory: persistedQueue({ create: async () => ({ id: 2 }) })
+  });
+  h.page.onShow();
+  await settle();
+  assert.equal(h.calls.feed.length, 1);
+  assert.equal(h.calls.summary.length, 1);
+  assert.equal(h.calls.customList.length, 1);
+  assert.deepEqual(entryCalls, [3, 4]);
+
+  // System write while hidden -> only system feed + summary refresh on return.
+  h.page.onHide();
+  h.queue.enqueuePractice({ type: 'walking', operation: 'create', payload: {}, requestId: 'hidden-sys-write' });
+  await h.queue.flush();
+  h.page.onShow();
+  await settle();
+  assert.equal(h.calls.feed.length, 2);
+  assert.equal(h.calls.summary.length, 2);
+  assert.equal(h.calls.customList.length, 1);
+  assert.deepEqual(entryCalls, [3, 4]);
+
+  // Custom entry write for practice 3 while hidden -> only practice 3 entries refresh on return.
+  h.page.onHide();
+  await h.customApi.save(h.customApi.getOwner(), {
+    action: 'updateEntry', practiceId: 3, entryId: 1,
+    payload: { amount: 25, expectedUnit: '分钟', body: '', occurredAt: '2026-10-31 10:00:00' }
+  });
+  h.page.onShow();
+  await settle();
+  assert.equal(h.calls.feed.length, 2);
+  assert.equal(h.calls.summary.length, 2);
+  assert.equal(h.calls.customList.length, 1);
+  assert.deepEqual(entryCalls, [3, 4, 3]);
+  assert.equal(h.page.data.homeCards.find(card => card.practiceId === 3).value, 25);
+  h.page.onHide();
+});
+
+test('returning after a partial failure retries only the failed section and sanitizes raw Cronet network errors', async () => {
+  let failSummary = true;
+  const rawCronet = 'request:fail errcode:-21 cronet_error_code:-21 error_msg:net::ERR_NETWORK_CHANGED';
+  const h = createHome({
+    feed: () => ({ records: [record(1)] }),
+    summary: () => {
+      if (failSummary) throw failure('NETWORK_ERROR', rawCronet);
+      return { totals: [{ type: 'walking', totalValue: 18 }] };
+    },
+    customList: () => [{ id: 3, name: '禅拍', unit: '分钟', recordCount: 1 }],
+    customRequest: () => ({ records: personalRows(41), total: 1, pageSize: 100 })
+  });
+  h.page.onShow();
+  await settle();
+  assert.equal(h.calls.feed.length, 1);
+  assert.equal(h.calls.summary.length, 1);
+  assert.equal(h.calls.customList.length, 1);
+  assert.equal(h.page.data.homeError, '');
+  assert.equal(h.page.data.todayFailure.message, '网络发生切换，连接已中断，请重试');
+  assert.doesNotMatch(h.page.data.todayError, /request:fail|cronet_error_code|ERR_NETWORK_CHANGED/);
+
+  failSummary = false;
+  h.page.onHide();
+  h.page.onShow();
+  await settle();
+  assert.equal(h.calls.feed.length, 1, 'already-synced feed should not refetch');
+  assert.equal(h.calls.summary.length, 2, 'failed summary should retry on next onShow');
+  assert.equal(h.calls.customList.length, 1, 'already-synced custom practices should not refetch');
+  assert.equal(h.page.data.todayError, '');
+  assert.equal(h.page.data.homeCards.find(card => card.type === 'walking').value, 18);
+  h.page.onHide();
 });

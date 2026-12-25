@@ -38,6 +38,7 @@ button.home-practice-hover { background: #f3eddf; }
 .home-stats-error { display: flex; align-items: center; gap: 12rpx; padding: 10rpx 0 0 2rpx; color: #a0855b; font-size: 23rpx; line-height: 1.6; }
 .home-stats-error > text { flex: 1; min-width: 0; }
 .home-stats-error .inline-button { flex-shrink: 0; padding-right: 2rpx; }
+.home-recent-error { padding-top: 0; margin-bottom: 12rpx; }
 .home-no-practices { margin-top: 0; }
 .home-recent { margin-top: 32rpx; }
 .my-practices-entry { display: flex; align-items: center; justify-content: space-between; margin-top: 16rpx; padding: 22rpx 24rpx; border: 1rpx solid #edf0f3; border-radius: 20rpx; background: #fff; color: #9c8050; font-size: 27rpx; }

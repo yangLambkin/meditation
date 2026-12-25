@@ -20,7 +20,7 @@ function storageKey(owner, prefix = 'custom_practice_pending_v1') {
 function definitionList(owner) {
   const key = storageKey(owner, 'custom_practice_active_v1');
   if (!definitionLists.has(key)) {
-    definitionLists.set(key, { key, request: null, readers: 0, bindingRevision: 0, entryRevisions: new Map() });
+    definitionLists.set(key, { key, request: null, readers: 0, bindingRevision: 0, definitionRevision: 0, entryRevisions: new Map() });
   }
   return definitionLists.get(key);
 }
@@ -127,6 +127,11 @@ function getEntriesRevision(owner, practiceId) {
   return cache.bindingRevision + (cache.entryRevisions.get(practiceId) || 0);
 }
 
+function getDefinitionRevision(owner) {
+  const cache = definitionList(owner);
+  return cache.bindingRevision + cache.definitionRevision;
+}
+
 // Hand the history page the complete calendar months the records tab just
 // fetched. Never infer month coverage from the persisted three-day preview.
 function getHistorySnapshot(owner) {
@@ -179,6 +184,7 @@ function invalidateLists(owner, { entryPracticeId, created, bindingError } = {})
     cache.entryRevisions.set(entryPracticeId, (cache.entryRevisions.get(entryPracticeId) || 0) + 1);
   } else {
     cache.active = null;
+    cache.definitionRevision++;
   }
   if (bindingError) cache.bindingRevision++;
   if (entryPracticeId || bindingError) updateTodayValues(owner, entryPracticeId, created);
@@ -240,8 +246,12 @@ function readDefinitions(owner, refresh) {
     }
     const active = activeDefinitions(practices);
     if (!active) throw new Error('未收到完整的自定义功课列表，请重试');
+    const previousActive = cache.active;
     cache.active = active;
     cache.practices = practices.map(managementDefinition);
+    if (previousActive && JSON.stringify(previousActive) !== JSON.stringify(active)) {
+      cache.definitionRevision++;
+    }
     cache.bindingError = null;
     cache.snapshot = { definitions: practices, months: new Map(), textSize: 0,
       expiresAt: Date.now() + HISTORY_CACHE_MS };
@@ -390,4 +400,4 @@ async function save(owner, { action, practiceId, entryId, payload }, onQueued) {
 }
 
 module.exports = { getOwner: auth.getOwner, sameOwner, list, managementDefinition, getCachedPractices, getCachedActivePractices, getCachedTodayValues, cacheTodayValues, getHiddenIds, setPracticeVisible, getVisibleEntries, entryOption,
-  entries, recentEntries, getEntriesRevision, getHistorySnapshot, mergeRecentEntry, invalidateBinding, pending, save, retry };
+  entries, recentEntries, getDefinitionRevision, getEntriesRevision, getHistorySnapshot, mergeRecentEntry, invalidateBinding, pending, save, retry };
