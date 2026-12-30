@@ -6,7 +6,6 @@
 
 - 所有修改都直接在主干 `main` 上进行，不要新建功能分支、`codex/*` 分支或 worktree。
 - 开始修改前先 `git fetch` 并确认 `main` 与 `origin/main` 同步；如有落后，先 `git pull --rebase`。
-- 完成修改并通过相关测试后，直接提交到 `main` 并 `git push origin main`。
 - 提交信息沿用现有风格：`feat: …`、`fix: …`、`chore: …`、`docs: …`。
 - 不要提交 `node_modules/`、`.DS_Store`、`/sourcemap.zip` 等已忽略产物。
 
