@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '../miniprogram');
@@ -213,10 +214,59 @@ test('instantAwareness increments by 1, caps without resetting, supports minus/e
   page.decrementScene({ currentTarget: { dataset: { key: 'washing' } } });
   assert.equal(page.data.scenes[0].litCells, 2);
 
-  // clear day removes all counts
-  page.confirmClearDay();
+  // clear single scene via long-press editor resets only that scene
+  page.openSceneEditor({ currentTarget: { dataset: { key: 'washing' } } });
+  page.clearSingleScene();
+  assert.equal(page.data.scenes[0].litCells, 0);
   assert.equal(page.data.totalLitCells, 0);
   assert.equal(page.data.activeSceneCount, 0);
+  assert.equal(page.confirmClearDay, undefined);
+});
+
+test('instantAwareness omits clear button, saved label, and Beijing time tip (moved to settings)', async () => {
+  const awWxml = fs.readFileSync(path.join(ROOT, 'subpackages/instant/pages/instantAwareness/instantAwareness.wxml'), 'utf8');
+  const awJs = fs.readFileSync(path.join(ROOT, 'subpackages/instant/pages/instantAwareness/instantAwareness.js'), 'utf8');
+  const stWxml = fs.readFileSync(path.join(ROOT, 'subpackages/instant/pages/instantSceneSettings/instantSceneSettings.wxml'), 'utf8');
+
+  assert.doesNotMatch(awWxml, /confirmClearDay|pill-clear|>清空</);
+  assert.doesNotMatch(awWxml, /北京时间/);
+  assert.doesNotMatch(awJs, /已保存/);
+  assert.match(stWxml, /北京时间 02:00 切换新的一天/);
+
+  const env = setupWx({
+    requests: (opt) => {
+      if (opt.url.includes('/instant/scenes/days/')) {
+        opt.success({ statusCode: 200, header: {}, data: { success: true, data: makeDay('2026-12-30') } });
+        return;
+      }
+      opt.success({ statusCode: 200, header: {}, data: { success: true, data: makeDay('2026-12-30', { version: 2, totalLitCells: 3 }) } });
+    }
+  });
+  const page = env.loadPage('subpackages/instant/pages/instantAwareness/instantAwareness.js');
+  page._visible = true;
+  page.data.date = '2026-12-30';
+  await page.loadDay('2026-12-30', { force: true });
+  assert.equal(page.data.syncStatus, 'idle');
+  assert.equal(page.data.syncText, '');
+
+  page.scheduleFlush = () => {};
+  page.incrementScene({ currentTarget: { dataset: { key: 'washing' } } });
+  await page.flushNow();
+  assert.equal(page.data.syncStatus, 'idle');
+  assert.equal(page.data.syncText, '');
+});
+
+test('all instant scene SVG icons exist with explicit theme stroke and no currentColor', () => {
+  setupWx();
+  const cat = require(path.join(ROOT, 'utils/instantSceneCatalog.js'));
+  assert.equal(cat.ICON_OPTIONS.length, 24);
+  for (const item of cat.ICON_OPTIONS) {
+    const filePath = path.join(ROOT, cat.iconPath(item.key).replace(/^\//, ''));
+    const svg = fs.readFileSync(filePath, 'utf8');
+    assert.match(svg, /width="24" height="24" viewBox="0 0 24 24"/, item.key);
+    assert.doesNotMatch(svg, /currentColor/, item.key);
+    assert.match(svg, /#8b7142/, item.key);
+  }
 });
 
 test('instantSceneCatalog defaults match differentiated capacities totaling 63', () => {

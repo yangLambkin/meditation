@@ -115,7 +115,7 @@
       </view>
     </view>
 
-    <text class="settings-hint">关闭开关后，该场景将从打卡页隐藏，但历史记录仍保留在「明细与统计」中。1 格 = 1 次，预设和自定义场景均支持调整格数与排序。</text>
+    <text class="settings-hint">北京时间 02:00 切换新的一天。关闭开关后，该场景将从打卡页隐藏，但历史记录仍保留在「明细与统计」中。1 格 = 1 次，预设和自定义场景均支持调整格数与排序。</text>
     <text class="settings-footnote">配置随账号同步至云端，换设备自动保留</text>
   </block>
 </view>

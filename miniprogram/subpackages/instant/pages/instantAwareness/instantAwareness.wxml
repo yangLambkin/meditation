@@ -25,7 +25,7 @@
       </picker>
       <button class="date-arrow {{!canGoNext ? 'date-arrow-disabled' : ''}}" bindtap="nextDay" disabled="{{!canGoNext}}" hover-class="date-arrow-hover" aria-label="后一天"><view class="chevron chevron-right" aria-hidden="true"></view></button>
     </view>
-    <text class="boundary-tip">北京时间 02:00 切换新的一天 · 点击卡片 +1 次，长按可精准修改</text>
+    <text class="boundary-tip">点击卡片 +1 次，长按可精准修改</text>
 
     <!-- 总进度与操作栏 -->
     <view class="summary-card">
@@ -39,7 +39,6 @@
         </view>
         <view class="summary-actions">
           <button size="mini" class="section-records-entry" bindtap="openSettings" hover-class="section-records-entry-hover"><text>场景设置</text><view class="section-records-arrow" aria-hidden="true"></view></button>
-          <button size="mini" class="pill-clear" bindtap="confirmClearDay" disabled="{{!totalLitCells}}">清空</button>
         </view>
       </view>
       <view class="progress-track">

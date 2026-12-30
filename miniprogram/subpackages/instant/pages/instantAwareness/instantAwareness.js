@@ -257,7 +257,7 @@ Page({
       if (this._loadReq !== req || !this.ownerCurrent(owner) || this.data.date !== date) return;
       const latestPending = instantSceneApi.getPendingDay(owner, date);
       this.applyDaySnapshot(latestPending ? instantSceneApi.applyPendingToDay(serverDay, latestPending) : serverDay);
-      if (!latestPending) this.setData({ syncStatus: 'synced', syncText: '已保存' });
+      if (!latestPending) this.setData({ syncStatus: 'idle', syncText: '' });
     } catch (err) {
       if (this._loadReq !== req || !this.ownerCurrent(owner) || this.data.date !== date) return;
       const requiresBinding = ['AUTH_REQUIRED', 'ACCOUNT_CHANGED', 'BINDING_INVALID', 'IDENTITY_MISMATCH'].includes(err && err.code);
@@ -352,7 +352,7 @@ Page({
       if (d === currentDate && this._visible) {
         if (result.synced) {
           if (result.day) this.applyDaySnapshot(result.day);
-          this.setData({ syncStatus: 'synced', syncText: '已保存' });
+          this.setData({ syncStatus: 'idle', syncText: '' });
         } else if (result.stale) {
           this.scheduleFlush();
         } else if (result.conflict) {
@@ -527,32 +527,5 @@ Page({
       this.commitPendingReflection();
       this.scheduleFlush();
     }, 400);
-  },
-
-  confirmClearDay() {
-    this.commitPendingReflection();
-    if (!this.data.bound || !this._rawDay) return;
-    if (!this.data.totalLitCells) {
-      wx.showToast({ title: '当天还没有点亮的记录', icon: 'none' });
-      return;
-    }
-    const hiddenTip = this.data.hiddenRecordedCount > 0
-      ? `（含已隐藏或已删除场景的 ${this.data.hiddenRecordedCount} 次）`
-      : '';
-    wx.showModal({
-      title: '清空当天记录',
-      content: `确定清空 ${this.data.dateLabel} 的全部 ${this.data.totalLitCells} 次场景觉察${hiddenTip}吗？`,
-      confirmColor: '#b46f5e',
-      confirmText: '清空',
-      success: (res) => {
-        if (!res.confirm || !this._rawDay) return;
-        const cleared = {
-          ...this._rawDay,
-          scenes: (this._rawDay.scenes || []).map(s => ({ ...s, litCells: 0 })),
-          hiddenRecordedItems: []
-        };
-        this.commitLocalChange(cleared, { clearAll: true });
-      }
-    });
   }
 });
