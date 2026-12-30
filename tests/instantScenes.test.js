@@ -547,3 +547,43 @@ test('instantAwareness summary date picker switches dates, persists past mode on
   assert.equal(page._isHistoryEdit, false);
   page.onHide();
 });
+
+test('instantAwareness switches card cells immediately when maxCells drops below stale effectiveMaxCells and keeps overflow lit', () => {
+  const env = setupWx();
+  const page = env.loadPage('subpackages/instant/pages/instantAwareness/instantAwareness.js');
+  page._visible = true;
+  page.data.bound = true;
+  page.data.date = '2026-12-30';
+
+  page.applyDaySnapshot(makeDay('2026-12-30', {
+    scenes: [
+      { sceneKey: 'work', name: '工作', iconKey: 'work', category: 'high', isCustom: false, isHidden: false, isDeleted: false, sortOrder: 0, maxCells: 10, effectiveMaxCells: 20, litCells: 6 },
+      { sceneKey: 'walking', name: '走路', iconKey: 'walking', category: 'high', isCustom: false, isHidden: false, isDeleted: false, sortOrder: 1, maxCells: 10, effectiveMaxCells: 20, litCells: 12 },
+      { sceneKey: 'eating', name: '吃饭', iconKey: 'eating', category: 'high', isCustom: false, isHidden: false, isDeleted: false, sortOrder: 2, maxCells: 10, effectiveMaxCells: 20, litCells: 0 }
+    ]
+  }));
+
+  const [work, walking, eating] = page.data.scenes;
+  // Stale snapshot 20 is ignored when current litCells <= new maxCells (10)
+  assert.equal(work.effectiveMaxCells, 10);
+  assert.equal(work.cells.length, 10);
+  assert.equal(work.cells.filter(Boolean).length, 6);
+  assert.equal(work.cellCols, 10);
+  assert.equal(work.isFull, false);
+
+  // Overflowing litCells (12 > 10) stay visible without truncation
+  assert.equal(walking.effectiveMaxCells, 12);
+  assert.equal(walking.cells.length, 12);
+  assert.equal(walking.cells.filter(Boolean).length, 12);
+  assert.equal(walking.cellCols, 10);
+  assert.equal(walking.isFull, true);
+
+  assert.equal(eating.effectiveMaxCells, 10);
+  assert.equal(eating.cells.length, 10);
+  assert.equal(eating.cells.filter(Boolean).length, 0);
+  assert.equal(page.data.visibleCapacity, 30);
+
+  const awWxml = fs.readFileSync(path.join(ROOT, 'subpackages/instant/pages/instantAwareness/instantAwareness.wxml'), 'utf8');
+  assert.match(awWxml, /\{\{item\.litCells\}\}\/\{\{item\.maxCells\}\}/);
+  assert.doesNotMatch(awWxml, /\{\{item\.litCells\}\}\/\{\{item\.effectiveMaxCells\}\}/);
+});

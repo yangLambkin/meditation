@@ -108,7 +108,7 @@ function buildMiniCells(litCells, effectiveMaxCells) {
 
 function decorateTopScene(scene) {
   const lit = safeNonNegativeInt(scene.litCells, 999);
-  const rawMax = safeNonNegativeInt(scene.effectiveMaxCells || scene.maxCells || lit || 1, 999) || 1;
+  const rawMax = safeNonNegativeInt(scene.maxCells || scene.effectiveMaxCells || lit || 1, 999) || 1;
   const effectiveMax = Math.max(rawMax, lit);
   const iconKey = VALID_ICON_KEYS.has(scene.iconKey) ? scene.iconKey : 'spark';
   return {
@@ -118,6 +118,7 @@ function decorateTopScene(scene) {
     iconSrc: catalog.iconPath(iconKey),
     isPreset: PRESET_BY_KEY.has(scene.sceneKey) && !scene.isCustom && scene.name === PRESET_BY_KEY.get(scene.sceneKey).name,
     litCells: lit,
+    maxCells: rawMax,
     effectiveMaxCells: effectiveMax,
     cells: buildMiniCells(lit, effectiveMax)
   };
@@ -200,7 +201,7 @@ function encodeTopScenes(topScenes) {
   if (!Array.isArray(topScenes) || !topScenes.length) return '';
   return topScenes.slice(0, MAX_TOP_SCENES).map(scene => {
     const lit = safeNonNegativeInt(scene.litCells, 999);
-    const max = Math.max(lit, safeNonNegativeInt(scene.effectiveMaxCells, 999) || lit || 1);
+    const max = safeNonNegativeInt(scene.maxCells || scene.effectiveMaxCells, 999) || lit || 1;
     if (scene.isPreset && PRESET_BY_KEY.has(scene.sceneKey)) {
       return `p:${scene.sceneKey}:${lit}:${max}`;
     }
@@ -229,6 +230,7 @@ function decodeTopScenes(raw) {
           iconKey: preset.iconKey,
           isCustom: false,
           litCells: lit,
+          maxCells: max,
           effectiveMaxCells: Math.max(max, lit)
         }));
       }
@@ -244,6 +246,7 @@ function decodeTopScenes(raw) {
           iconKey,
           isCustom: true,
           litCells: lit,
+          maxCells: max,
           effectiveMaxCells: Math.max(max, lit)
         }));
       }

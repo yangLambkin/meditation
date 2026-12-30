@@ -376,3 +376,41 @@ test('instantAwareness WXML uses menu-only sharing with daily stats only', () =>
   assert.match(wxml, /id="instantShareCoverCanvas"/);
   assert.match(wxml, /<student-binding-reminder wx:if="\{\{!isSharedView\}\}"/);
 });
+
+test('instantShare uses current maxCells over stale effectiveMaxCells and keeps overflow count', () => {
+  setupWx();
+  const instantShare = require(path.join(ROOT, 'subpackages/instant/utils/instantShare.js'));
+
+  const snapshot = instantShare.buildShareSnapshot({
+    rawDay: makeDay('2026-12-30', {
+      scenes: [
+        { sceneKey: 'work', name: '工作', iconKey: 'work', category: 'high', isCustom: false, sortOrder: 0, maxCells: 10, effectiveMaxCells: 20, litCells: 6 },
+        { sceneKey: 'walking', name: '走路', iconKey: 'walking', category: 'high', isCustom: false, sortOrder: 1, maxCells: 10, effectiveMaxCells: 20, litCells: 12 }
+      ],
+      hiddenRecordedItems: []
+    }),
+    date: '2026-12-30',
+    today: '2026-12-30',
+    userName: '晨光'
+  });
+
+  const walking = snapshot.topScenes.find(s => s.sceneKey === 'walking');
+  const work = snapshot.topScenes.find(s => s.sceneKey === 'work');
+  assert.equal(work.maxCells, 10);
+  assert.equal(work.effectiveMaxCells, 10);
+  assert.equal(work.cells.length, 10);
+  assert.equal(work.cells.filter(Boolean).length, 6);
+  assert.equal(walking.maxCells, 10);
+  assert.equal(walking.effectiveMaxCells, 12);
+  assert.equal(walking.cells.length, 10);
+  assert.equal(walking.cells.filter(Boolean).length, 10);
+
+  const query = instantShare.buildShareQuery(snapshot);
+  assert.match(decodeURIComponent(new URLSearchParams(query).get('top')), /p:walking:12:10/);
+  const parsed = instantShare.readSharePayload(Object.fromEntries(new URLSearchParams(query).entries()));
+  const parsedWalking = parsed.topScenes.find(s => s.sceneKey === 'walking');
+  assert.equal(parsedWalking.litCells, 12);
+  assert.equal(parsedWalking.maxCells, 10);
+  assert.equal(parsedWalking.effectiveMaxCells, 12);
+  assert.equal(parsedWalking.cells.filter(Boolean).length, 10);
+});

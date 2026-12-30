@@ -58,7 +58,7 @@
           <view class="poster-scene-item" wx:for="{{shareCard.topScenes}}" wx:key="sceneKey">
             <view class="poster-scene-top">
               <text class="poster-scene-name">{{item.name}}</text>
-              <text class="poster-scene-ratio">{{item.litCells}}/{{item.effectiveMaxCells}}</text>
+              <text class="poster-scene-ratio">{{item.litCells}}/{{item.maxCells}}</text>
             </view>
             <view class="poster-mini-cells">
               <view
@@ -196,7 +196,7 @@
           >
             <view class="scene-top">
               <image class="scene-icon" src="{{item.iconSrc}}" mode="aspectFit" />
-              <text class="scene-count {{item.litCells > 0 ? 'scene-count-on' : ''}}">{{item.litCells}}/{{item.effectiveMaxCells}}</text>
+              <text class="scene-count {{item.litCells > 0 ? 'scene-count-on' : ''}}">{{item.litCells}}/{{item.maxCells}}</text>
             </view>
             <view class="scene-name-row">
               <text class="scene-name">{{item.name}}</text>

@@ -87,18 +87,19 @@ function buildCells(litCells, effectiveMaxCells) {
 }
 
 function decorateDayScene(scene) {
-  const effectiveMax = Math.max(Number(scene.effectiveMaxCells || scene.maxCells || 10), Number(scene.litCells || 0));
-  const { cells, cols } = buildCells(scene.litCells, effectiveMax);
   const lit = Number(scene.litCells) || 0;
+  const maxCells = Number(scene.maxCells) || 10;
+  const effectiveMax = Math.max(maxCells, lit);
+  const { cells, cols } = buildCells(lit, effectiveMax);
   return {
     ...scene,
     litCells: lit,
-    maxCells: Number(scene.maxCells) || 10,
+    maxCells,
     effectiveMaxCells: effectiveMax,
     iconSrc: catalog.iconPath(scene.iconKey),
     cells,
     cellCols: cols,
-    isFull: lit >= Number(scene.maxCells || 10)
+    isFull: lit >= maxCells
   };
 }
 
