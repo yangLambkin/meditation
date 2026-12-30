@@ -1,5 +1,93 @@
 <view class="instant-page">
-  <view wx:if="{{!enabled}}" class="state-card">
+  <!-- 分享卡片查看态（好友点开分享链接） -->
+  <view wx:if="{{isSharedView && shareCard}}" class="shared-view">
+    <view class="poster-card">
+      <view class="poster-brand-row">
+        <view class="poster-brand-line"></view>
+        <text class="poster-brand-text">即 刻 觉 察</text>
+        <view class="poster-brand-line"></view>
+      </view>
+      <view class="poster-date-row">
+        <view class="poster-date-main">
+          <text class="poster-date-day">{{shareCard.dayPadded || shareCard.dayNum}}</text>
+          <view class="poster-date-month">
+            <text wx:if="{{shareCard.monthNum}}" class="poster-month-text">{{shareCard.monthNum}}月</text>
+            <text wx:if="{{shareCard.year}}" class="poster-year-text">{{shareCard.year}} 年</text>
+          </view>
+        </view>
+        <view class="poster-date-detail">
+          <view class="poster-week-wrap">
+            <text class="poster-week-text">{{shareCard.dateWeek}}</text>
+            <text wx:if="{{shareCard.isPastDate}}" class="summary-date-tag">往期</text>
+          </view>
+          <text wx:if="{{shareCard.lunarDate}}" class="poster-lunar-text">{{shareCard.lunarDate}}</text>
+        </view>
+      </view>
+      <view class="poster-divider"></view>
+      <view class="poster-profile">
+        <nickname-avatar src="" nickname="{{shareCard.userName}}" size="{{68}}" />
+        <view class="poster-profile-copy">
+          <text class="poster-profile-name">{{shareCard.userName}}</text>
+          <text class="poster-profile-sub">个人即刻觉察记录</text>
+        </view>
+        <text wx:if="{{shareCard.badgeName}}" class="poster-badge">{{shareCard.badgeName}}</text>
+      </view>
+      <view class="poster-hero">
+        <view class="poster-hero-head">
+          <text class="poster-hero-label">{{shareCard.isPastDate ? '当日觉察' : '今日觉察'}}</text>
+          <text wx:if="{{shareCard.visibleCapacity > 0}}" class="poster-hero-percent">{{shareCard.progressPercent}}%</text>
+        </view>
+        <view class="poster-hero-stats">
+          <view class="total-line">
+            <text class="poster-total-value">{{shareCard.totalLitCells}}</text>
+            <text class="total-denom">{{shareCard.visibleCapacity > 0 ? '/ ' + shareCard.visibleCapacity + ' 次' : '次'}}</text>
+          </view>
+          <text class="total-sub">已觉察 {{shareCard.activeSceneCount}} 个场景</text>
+        </view>
+        <view class="progress-track">
+          <view class="progress-fill" style="width: {{shareCard.progressPercent}}%;"></view>
+        </view>
+        <text wx:if="{{shareCard.legacyCount > 0}}" class="poster-legacy-note">当日另有旧版手填记录共 {{shareCard.legacyCount}} 次</text>
+      </view>
+      <view wx:if="{{shareCard.topScenes.length}}" class="poster-scenes">
+        <view class="poster-scenes-head">
+          <text class="poster-scenes-title">点亮场景</text>
+          <text class="poster-scenes-count">{{shareCard.activeSceneCount}} 个</text>
+        </view>
+        <view class="poster-scenes-grid">
+          <view class="poster-scene-item" wx:for="{{shareCard.topScenes}}" wx:key="sceneKey">
+            <view class="poster-scene-top">
+              <text class="poster-scene-name">{{item.name}}</text>
+              <text class="poster-scene-ratio">{{item.litCells}}/{{item.effectiveMaxCells}}</text>
+            </view>
+            <view class="poster-mini-cells">
+              <view
+                wx:for="{{item.cells}}"
+                wx:for-item="on"
+                wx:for-index="cellIdx"
+                wx:key="cellIdx"
+                class="poster-mini-cell {{on ? 'poster-mini-cell-on' : ''}}"
+              ></view>
+            </view>
+          </view>
+        </view>
+        <text wx:if="{{shareCard.extraActiveScenes > 0}}" class="poster-scenes-more">另有 {{shareCard.extraActiveScenes}} 个场景已觉察</text>
+      </view>
+      <view wx:else class="poster-scenes-empty">
+        <text>当日尚未点亮场景，每一次回到当下都是开始。</text>
+      </view>
+      <view class="poster-divider"></view>
+      <view class="poster-quote-box">
+        <view class="poster-lotus" aria-hidden="true"><view></view></view>
+        <text class="poster-quote-text">{{shareCard.quote}}</text>
+      </view>
+    </view>
+
+    <text class="shared-greeting">把这一刻的觉察，分享给你</text>
+    <button class="shared-start-btn" bindtap="startOwnInstant" hover-class="shared-btn-hover">开启我的即刻觉察 →</button>
+  </view>
+
+  <view wx:elif="{{!enabled}}" class="state-card">
     <text class="state-title">场景觉察准备中</text>
     <text class="state-message">暂未开启新版场景模式，请返回「记录」页使用原有记录方式。</text>
     <button class="outline-button" bindtap="openOldFormFallback">返回记录页</button>
@@ -16,8 +104,28 @@
     <view class="summary-card">
       <view class="summary-head">
         <view class="summary-date">
-          <text class="summary-date-text">{{dateLabel}} {{dateWeek}}</text>
+          <picker
+            class="summary-picker"
+            mode="date"
+            value="{{date}}"
+            end="{{today}}"
+            bindchange="onPickBackfillDate"
+            aria-label="{{'选择日期，当前' + dateLabel + ' ' + dateWeek}}"
+          >
+            <view class="summary-date-trigger" hover-class="summary-date-trigger-hover">
+              <text class="summary-date-text">{{dateLabel}} {{dateWeek}}</text>
+              <view class="summary-date-caret" aria-hidden="true"></view>
+            </view>
+          </picker>
           <text wx:if="{{isPastDate}}" class="summary-date-tag">往期</text>
+          <button
+            wx:if="{{isPastDate}}"
+            size="mini"
+            class="summary-today-btn"
+            hover-class="summary-date-trigger-hover"
+            bindtap="returnToToday"
+            aria-label="回到今天"
+          >回今天</button>
         </view>
         <button size="mini" class="section-records-entry summary-settings-btn" bindtap="openSettings" hover-class="section-records-entry-hover"><text>场景设置</text><view class="section-records-arrow" aria-hidden="true"></view></button>
       </view>
@@ -173,5 +281,8 @@
       </view>
     </view>
   </view>
+  <view class="share-export-host" aria-hidden="true">
+    <canvas type="2d" id="instantShareCoverCanvas" class="share-export-canvas" style="position: fixed; left: -10000px; top: 0; width: 500px; height: 400px; opacity: 0; pointer-events: none;"></canvas>
+  </view>
 </view>
-<student-binding-reminder verify="{{requiresBinding}}" bind:bindingchange="onBindingChange" />
+<student-binding-reminder wx:if="{{!isSharedView}}" verify="{{requiresBinding}}" bind:bindingchange="onBindingChange" />

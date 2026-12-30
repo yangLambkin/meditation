@@ -5,10 +5,69 @@ const practiceConfig = require('../../../../utils/practiceConfig.js');
 const instantSceneApi = require('../../../../utils/instantSceneApi.js');
 const catalog = require('../../../../utils/instantSceneCatalog.js');
 const dateUtil = require('../../../../utils/dateUtil.js');
+const profileCache = require('../../../../utils/profileCache.js');
+const badgeManager = require('../../../../utils/badgeManager.js');
+const dailyWisdom = require('../../../../utils/dailyWisdom.js');
+const instantShare = require('../../utils/instantShare.js');
+const instantShareImage = require('../../utils/instantShareImage.js');
 
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 const CATEGORY_ORDER = ['high', 'medium', 'challenge', 'custom'];
 const FLUSH_DEBOUNCE_MS = 600;
+const SHARE_COVER_DEBOUNCE_MS = 500;
+const SHARE_COVER_FALLBACK = '/images/practice-share.png';
+
+function readUserProfile() {
+  let profile = {};
+  try { profile = profileCache.readProfile() || {}; } catch (_) {}
+  let storedNickname = '';
+  try { storedNickname = wx.getStorageSync('userNickname') || ''; } catch (_) {}
+  const userName = (typeof profile.nickName === 'string' && profile.nickName.trim())
+    || (typeof storedNickname === 'string' && storedNickname.trim())
+    || '觉察者';
+  const userAvatar = typeof profile.avatarUrl === 'string' ? profile.avatarUrl : '';
+  let highestLevelBadge = null;
+  try {
+    const badges = typeof badgeManager.loadBadgesFromStorage === 'function'
+      ? Object.values(badgeManager.loadBadgesFromStorage() || {})
+      : (badgeManager.getUnlockedBadges() || []);
+    const levelBadges = badges.filter(b => b && b.category === 'level' && b.isUnlocked && typeof b.id === 'string');
+    if (levelBadges.length) {
+      highestLevelBadge = levelBadges.reduce((max, badge) => {
+        const cur = parseInt(badge.id.split('-')[1], 10);
+        const prev = max ? parseInt(max.id.split('-')[1], 10) : -1;
+        return cur > prev ? badge : max;
+      }, null);
+    }
+  } catch (_) {}
+  return { userName, userAvatar, highestLevelBadge };
+}
+
+function readCachedWisdom(date, today) {
+  if (date && today && date < today) return instantShare.DEFAULT_QUOTE;
+  try {
+    const saved = wx.getStorageSync('dailyWisdom');
+    if (saved && saved.day === date && typeof saved.content === 'string' && saved.content.trim()) {
+      return saved.content.trim();
+    }
+  } catch (_) {}
+  return instantShare.DEFAULT_QUOTE;
+}
+
+function shareCoverKey(snapshot) {
+  return JSON.stringify({
+    d: snapshot.date,
+    p: snapshot.isPastDate,
+    n: snapshot.userName,
+    b: snapshot.badgeName,
+    tc: snapshot.totalLitCells,
+    cap: snapshot.visibleCapacity,
+    pp: snapshot.progressPercent,
+    sc: snapshot.activeSceneCount,
+    top: (snapshot.topScenes || []).slice(0, 3).map(s => [s.name, s.litCells]),
+    q: snapshot.quote
+  });
+}
 
 function formatDateHeading(date, today) {
   if (!dateUtil.isDateLabel(date)) return '';
@@ -127,10 +186,34 @@ Page({
     syncText: '',
     editTarget: null,
     editValue: '',
-    editError: ''
+    editError: '',
+    isSharedView: false,
+    shareCard: null
   },
 
   onLoad(options = {}) {
+    this._isUnloaded = false;
+    this._shareCanvasReady = false;
+    if (typeof wx.showShareMenu === 'function') {
+      wx.showShareMenu({ menus: ['shareAppMessage', 'shareTimeline'], fail() {} });
+    }
+    const isSharedView = !!(options && (options.shared === '1' || Object.prototype.hasOwnProperty.call(options, 'tc')));
+    if (isSharedView) {
+      const shareCard = instantShare.readSharePayload(options);
+      this.setData({
+        enabled: true,
+        isSharedView: true,
+        bound: true,
+        requiresBinding: false,
+        loading: false,
+        date: shareCard.date,
+        dateLabel: shareCard.dateLabel,
+        dateWeek: shareCard.dateWeek,
+        isPastDate: shareCard.isPastDate,
+        shareCard
+      });
+      return;
+    }
     const today = practiceDay.getPracticeDate();
     const requested = options && typeof options.date === 'string' && dateUtil.isDateLabel(options.date) && options.date <= today
       ? options.date
@@ -138,14 +221,25 @@ Page({
     this._isHistoryEdit = requested < today;
     this.setData({
       enabled: practiceConfig.practicesEnabled === true && practiceConfig.instantSceneEnabled === true,
+      isSharedView: false,
       today,
       date: requested
     });
     this.updateDateDisplay(requested, today);
   },
 
+  onReady() {
+    this._shareCanvasReady = true;
+    if (this.data.isSharedView && this.data.shareCard) {
+      this.prepareShareCover(this.data.shareCard);
+    } else if (this._rawDay) {
+      this.scheduleShareCover();
+    }
+  },
+
   onShow() {
     this._visible = true;
+    if (this.data.isSharedView) return;
     const today = practiceDay.getPracticeDate();
     const prevDate = this.data.date;
     const date = (!this._isHistoryEdit || prevDate > today) ? today : (prevDate || today);
@@ -175,6 +269,9 @@ Page({
 
   onHide() {
     this._visible = false;
+    this.clearShareCoverTimer();
+    this.clearShareSupplementTimer();
+    if (this.data.isSharedView) return;
     if (this._stopPracticeDayWatch) this._stopPracticeDayWatch();
     this._stopPracticeDayWatch = null;
     this.commitPendingReflection();
@@ -183,7 +280,11 @@ Page({
   },
 
   onUnload() {
+    this._isUnloaded = true;
     this._visible = false;
+    this.clearShareCoverTimer();
+    this.clearShareSupplementTimer();
+    if (this.data.isSharedView) return;
     if (this._stopPracticeDayWatch) this._stopPracticeDayWatch();
     this._stopPracticeDayWatch = null;
     this.commitPendingReflection();
@@ -192,6 +293,10 @@ Page({
   },
 
   async onPullDownRefresh() {
+    if (this.data.isSharedView) {
+      wx.stopPullDownRefresh();
+      return;
+    }
     try {
       await this.flushNow();
       await this.loadDay(this.data.date, { force: true });
@@ -244,6 +349,7 @@ Page({
       reflectionDirty,
       ...(pending ? { syncStatus: pending.lastError ? 'error' : 'pending', syncText: pending.lastError ? '待同步 · 重试' : '待同步' } : {})
     });
+    this.scheduleShareCover();
   },
 
   async loadDay(date, { force = false } = {}) {
@@ -273,6 +379,7 @@ Page({
       const latestPending = instantSceneApi.getPendingDay(owner, date);
       this.applyDaySnapshot(latestPending ? instantSceneApi.applyPendingToDay(serverDay, latestPending) : serverDay);
       if (!latestPending) this.setData({ syncStatus: 'idle', syncText: '' });
+      this.scheduleShareSupplement();
     } catch (err) {
       if (this._loadReq !== req || !this.ownerCurrent(owner) || this.data.date !== date) return;
       const requiresBinding = ['AUTH_REQUIRED', 'ACCOUNT_CHANGED', 'BINDING_INVALID', 'IDENTITY_MISMATCH'].includes(err && err.code);
@@ -288,6 +395,7 @@ Page({
 
   async switchDate(nextDate) {
     if (!dateUtil.isDateLabel(nextDate) || nextDate > this.data.today || nextDate === this.data.date) return;
+    this.clearShareSupplementTimer();
     this.commitPendingReflection();
     this.clearFlushTimer();
     const prevDate = this.data.date;
@@ -295,16 +403,34 @@ Page({
     if (owner && this.ownerCurrent(owner) && instantSceneApi.getPendingDay(owner, prevDate)) {
       instantSceneApi.flushDate(owner, prevDate);
     }
+    this._isHistoryEdit = nextDate < this.data.today;
     this.setData({
       date: nextDate,
       showHiddenItems: false,
       editTarget: null,
       reflectionDirty: false,
       reflectionSaving: false,
+      syncStatus: 'idle',
+      syncText: '',
       error: ''
     });
     this.updateDateDisplay(nextDate, this.data.today);
     await this.loadDay(nextDate);
+  },
+
+  async onPickBackfillDate(event) {
+    const nextDate = event && event.detail && event.detail.value;
+    const today = practiceDay.getPracticeDate();
+    if (today !== this.data.today) this.setData({ today });
+    if (!dateUtil.isDateLabel(nextDate) || nextDate > today || nextDate === this.data.date) return;
+    await this.switchDate(nextDate);
+  },
+
+  async returnToToday() {
+    const today = practiceDay.getPracticeDate();
+    this.setData({ today });
+    if (this.data.date === today) return;
+    await this.switchDate(today);
   },
 
   openSettings() {
@@ -601,5 +727,159 @@ Page({
         this.setData({ reflectionSaving: false });
       }
     }
+  },
+
+  clearShareCoverTimer() {
+    if (this._coverTimer) {
+      clearTimeout(this._coverTimer);
+      this._coverTimer = null;
+    }
+  },
+
+  clearShareSupplementTimer() {
+    if (this._shareSupplementTimer) {
+      clearTimeout(this._shareSupplementTimer);
+      this._shareSupplementTimer = null;
+    }
+  },
+
+  scheduleShareSupplement() {
+    if (this._isUnloaded || this._visible === false || this.data.isSharedView || !this.data.bound) return;
+    this.clearShareSupplementTimer();
+    this._shareSupplementTimer = setTimeout(() => {
+      this._shareSupplementTimer = null;
+      this.loadShareSupplement();
+    }, SHARE_COVER_DEBOUNCE_MS);
+  },
+
+  scheduleShareCover() {
+    if (this._isUnloaded || !this._shareCanvasReady || this._visible === false) return;
+    if (typeof wx.createSelectorQuery !== 'function' || typeof wx.canvasToTempFilePath !== 'function') return;
+    this.clearShareCoverTimer();
+    this._coverTimer = setTimeout(() => {
+      this._coverTimer = null;
+      this.prepareShareCover();
+    }, SHARE_COVER_DEBOUNCE_MS);
+  },
+
+  buildCurrentShareSnapshot() {
+    if (this.data.isSharedView && this.data.shareCard) return this.data.shareCard;
+    const { userName, userAvatar, highestLevelBadge } = readUserProfile();
+    const quote = this._shareWisdom && this._shareWisdom.date === this.data.date
+      ? this._shareWisdom.content
+      : readCachedWisdom(this.data.date, this.data.today);
+    const rawDay = this._rawDay || {
+      date: this.data.date,
+      totalLitCells: this.data.totalLitCells,
+      visibleCapacity: this.data.visibleCapacity,
+      activeSceneCount: this.data.activeSceneCount,
+      scenes: this.data.scenes,
+      hiddenRecordedItems: this.data.hiddenRecordedItems,
+      legacySummary: this.data.legacySummary
+    };
+    return instantShare.buildShareSnapshot({
+      rawDay,
+      date: this.data.date,
+      today: this.data.today,
+      userName,
+      userAvatar,
+      highestLevelBadge,
+      quote
+    });
+  },
+
+  loadShareSupplement() {
+    if (this.data.isSharedView || !this.data.bound || !this._owner || !this.ownerCurrent(this._owner)) return Promise.resolve();
+    const owner = this._owner;
+    const date = this.data.date;
+    const today = this.data.today;
+    if (!date || !today || date !== today || (this._shareWisdom && this._shareWisdom.date === date)) {
+      return Promise.resolve();
+    }
+    return Promise.resolve()
+      .then(() => dailyWisdom.getDailyWisdom())
+      .then(result => {
+        if (this._isUnloaded || this.data.date !== date || !this.ownerCurrent(owner)) return;
+        if (result && typeof result.content === 'string' && result.content.trim()) {
+          this._shareWisdom = { date, content: result.content.trim() };
+          this.prepareShareCover(this.buildCurrentShareSnapshot());
+        }
+      })
+      .catch(() => {});
+  },
+
+  startOwnInstant() {
+    wx.redirectTo({
+      url: '/subpackages/instant/pages/instantAwareness/instantAwareness',
+      fail: () => wx.switchTab({ url: '/pages/practices/practices' })
+    });
+  },
+
+  prepareShareCover(snapshot = this.buildCurrentShareSnapshot()) {
+    if (this._isUnloaded || !this._shareCanvasReady) return Promise.resolve(SHARE_COVER_FALLBACK);
+    if (typeof wx.createSelectorQuery !== 'function' || typeof wx.canvasToTempFilePath !== 'function') {
+      return Promise.resolve(SHARE_COVER_FALLBACK);
+    }
+    const key = shareCoverKey(snapshot);
+    if (this._shareCoverKey === key && this._shareCoverPath) {
+      return Promise.resolve(this._shareCoverPath);
+    }
+    if (this._shareCoverTask && this._shareCoverTask.key === key) {
+      return this._shareCoverTask.promise;
+    }
+    const task = { key, promise: null };
+    task.promise = instantShareImage.generateInstantShareCover(this, snapshot)
+      .then(path => {
+        if (this._isUnloaded || !path) return SHARE_COVER_FALLBACK;
+        this._shareCoverKey = key;
+        this._shareCoverPath = path;
+        return path;
+      })
+      .catch(() => SHARE_COVER_FALLBACK)
+      .finally(() => {
+        if (this._shareCoverTask === task) this._shareCoverTask = null;
+      });
+    this._shareCoverTask = task;
+    return task.promise;
+  },
+
+  resolveShareCover(snapshot) {
+    return new Promise(resolve => {
+      let settled = false;
+      const finish = imageUrl => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ imageUrl: imageUrl || SHARE_COVER_FALLBACK });
+      };
+      const timer = setTimeout(() => finish(SHARE_COVER_FALLBACK), 2500);
+      this.prepareShareCover(snapshot).then(finish, () => finish(SHARE_COVER_FALLBACK));
+    });
+  },
+
+  onShareAppMessage() {
+    const snapshot = this.buildCurrentShareSnapshot();
+    const key = shareCoverKey(snapshot);
+    const title = instantShare.buildShareTitle(snapshot);
+    const path = `/subpackages/instant/pages/instantAwareness/instantAwareness?${instantShare.buildShareQuery(snapshot)}`;
+    const imageUrl = (this._shareCoverKey === key && this._shareCoverPath) || SHARE_COVER_FALLBACK;
+    const share = { title, path, imageUrl };
+    if (typeof wx.createSelectorQuery !== 'function' || typeof wx.canvasToTempFilePath !== 'function') {
+      return share;
+    }
+    return {
+      ...share,
+      promise: this.resolveShareCover(snapshot).then(cover => ({ ...share, ...cover }))
+    };
+  },
+
+  onShareTimeline() {
+    const snapshot = this.buildCurrentShareSnapshot();
+    const key = shareCoverKey(snapshot);
+    return {
+      title: instantShare.buildShareTitle(snapshot),
+      query: instantShare.buildShareQuery(snapshot),
+      imageUrl: (this._shareCoverKey === key && this._shareCoverPath) || SHARE_COVER_FALLBACK
+    };
   }
 });

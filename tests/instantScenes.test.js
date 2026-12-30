@@ -362,7 +362,9 @@ test('instantSceneCatalog defaults match differentiated capacities totaling 63',
   const cat = require(path.join(ROOT, 'utils/instantSceneCatalog.js'));
   assert.equal(cat.PRESET_SCENES.length, 16);
   assert.equal(cat.PRESET_SCENES.reduce((sum, s) => sum + s.maxCells, 0), 63);
-  assert.equal(cat.PRESET_SCENES.find(s => s.sceneKey === 'streak_24h').maxCells, 1);
+  const defaultScene = cat.PRESET_SCENES.find(s => s.sceneKey === 'streak_24h');
+  assert.equal(defaultScene.name, '默认');
+  assert.equal(defaultScene.maxCells, 1);
   assert.equal(cat.PRESET_SCENES.find(s => s.sceneKey === 'work').maxCells, 8);
 });
 
@@ -481,4 +483,65 @@ test('practicePage routes instant to instantAwareness and loads new stats paradi
   hist.data.instantMode = true;
   assert.equal(hist.data.instantDayCards.length, 1);
   assert.equal(hist.findRecord('instant:9').quantity, 4);
+});
+
+test('instantAwareness summary date picker switches dates, persists past mode on return, and returns to today', async () => {
+  const awWxml = fs.readFileSync(path.join(ROOT, 'subpackages/instant/pages/instantAwareness/instantAwareness.wxml'), 'utf8');
+  assert.match(awWxml, /class="summary-picker"/);
+  assert.match(awWxml, /class="summary-date-caret"/);
+  assert.match(awWxml, /class="summary-today-btn"/);
+  assert.match(awWxml, /回今天/);
+  assert.match(awWxml, /bindchange="onPickBackfillDate"/);
+  assert.match(awWxml, /bindtap="returnToToday"/);
+  assert.doesNotMatch(awWxml, /class="backfill-footer"/);
+
+  const requestedDates = [];
+  const env = setupWx({
+    requests: (opt) => {
+      const m = opt.url.match(/\/instant\/scenes\/days\/([^?]+)/);
+      const date = m ? decodeURIComponent(m[1]) : '2026-12-30';
+      requestedDates.push(date);
+      opt.success({ statusCode: 200, header: {}, data: { success: true, data: makeDay(date, { totalLitCells: date.endsWith('29') ? 1 : 2 }) } });
+    }
+  });
+
+  const page = env.loadPage('subpackages/instant/pages/instantAwareness/instantAwareness.js');
+  page._visible = true;
+  const practiceDay = require(path.join(ROOT, 'utils/practiceDay.js'));
+  const dateUtil = require(path.join(ROOT, 'utils/dateUtil.js'));
+  const today = practiceDay.getPracticeDate();
+  const yesterday = dateUtil.addBusinessDays(today, -1);
+  const tomorrow = dateUtil.addBusinessDays(today, 1);
+
+  page.onLoad({});
+  assert.equal(page.data.date, today);
+  assert.equal(page.data.isPastDate, false);
+
+  // Rejects future date and invalid input
+  await page.onPickBackfillDate({ detail: { value: tomorrow } });
+  await page.onPickBackfillDate({ detail: { value: 'invalid' } });
+  assert.equal(page.data.date, today);
+  assert.equal(requestedDates.length, 0);
+
+  // Clears stale sync status from previous date when switching to backfill date
+  page.setData({ syncStatus: 'error', syncText: '待同步 · 重试' });
+  await page.onPickBackfillDate({ detail: { value: yesterday } });
+  assert.equal(page.data.date, yesterday);
+  assert.equal(page.data.isPastDate, true);
+  assert.equal(page._isHistoryEdit, true);
+  assert.equal(page.data.syncStatus, 'idle');
+  assert.equal(page.data.syncText, '');
+  assert.equal(requestedDates.at(-1), yesterday);
+
+  // Simulates returning from scene settings: stays on the selected past date
+  page.onShow();
+  assert.equal(page.data.date, yesterday);
+  assert.equal(page.data.isPastDate, true);
+
+  // Returns cleanly to today and clears history edit flag
+  await page.returnToToday();
+  assert.equal(page.data.date, today);
+  assert.equal(page.data.isPastDate, false);
+  assert.equal(page._isHistoryEdit, false);
+  page.onHide();
 });

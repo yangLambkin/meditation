@@ -25,7 +25,7 @@ const PRESET_SCENES = Object.freeze([
   { sceneKey: 'parenting', name: '带娃', iconKey: 'parenting', category: 'medium', defaultOrder: 12, maxCells: 6 },
   { sceneKey: 'copying_sutra', name: '抄经', iconKey: 'copying_sutra', category: 'medium', defaultOrder: 13, maxCells: 2 },
   { sceneKey: 'streak_3h', name: '连续3小时', iconKey: 'streak_3h', category: 'challenge', defaultOrder: 14, maxCells: 5 },
-  { sceneKey: 'streak_24h', name: '连续24小时', iconKey: 'streak_24h', category: 'challenge', defaultOrder: 15, maxCells: 1 }
+  { sceneKey: 'streak_24h', name: '默认', iconKey: 'streak_24h', category: 'challenge', defaultOrder: 15, maxCells: 1 }
 ].map(item => Object.freeze({ ...item, defaultName: item.name, isCustom: false, isHidden: false, isDeleted: false, sortOrder: item.defaultOrder })));
 
 const ICON_OPTIONS = Object.freeze([
