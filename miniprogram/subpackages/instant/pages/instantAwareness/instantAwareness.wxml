@@ -12,24 +12,21 @@
   </view>
 
   <block wx:else>
-    <!-- 仅从明细进入编辑历史日期时提示当前日期，当天默认不显示以专注当下 -->
-    <view wx:if="{{isPastDate}}" class="editing-date-bar">
-      <text class="editing-date-text">正在编辑 {{dateLabel}} {{dateWeek}}</text>
-    </view>
-
     <!-- 总进度与操作栏 -->
     <view class="summary-card">
-      <view class="summary-top">
-        <view class="summary-numbers">
-          <view class="total-line">
-            <text class="total-value">{{totalLitCells}}</text>
-            <text class="total-denom">/ {{visibleCapacity}} 次</text>
-          </view>
-          <text class="total-sub">已觉察 {{activeSceneCount}} 个场景</text>
+      <view class="summary-head">
+        <view class="summary-date">
+          <text class="summary-date-text">{{dateLabel}} {{dateWeek}}</text>
+          <text wx:if="{{isPastDate}}" class="summary-date-tag">往期</text>
         </view>
-        <view class="summary-actions">
-          <button size="mini" class="section-records-entry" bindtap="openSettings" hover-class="section-records-entry-hover"><text>场景设置</text><view class="section-records-arrow" aria-hidden="true"></view></button>
+        <button size="mini" class="section-records-entry summary-settings-btn" bindtap="openSettings" hover-class="section-records-entry-hover"><text>场景设置</text><view class="section-records-arrow" aria-hidden="true"></view></button>
+      </view>
+      <view class="summary-stats">
+        <view class="total-line">
+          <text class="total-value">{{totalLitCells}}</text>
+          <text class="total-denom">/ {{visibleCapacity}} 次</text>
         </view>
+        <text class="total-sub">已觉察 {{activeSceneCount}} 个场景</text>
       </view>
       <view class="progress-track">
         <view class="progress-fill" style="width: {{progressPercent}}%;"></view>

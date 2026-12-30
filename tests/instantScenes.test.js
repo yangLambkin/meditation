@@ -230,8 +230,9 @@ test('instantAwareness omits clear button, saved label, and Beijing time tip (mo
 
   assert.doesNotMatch(awWxml, /confirmClearDay|pill-clear|>清空</);
   assert.doesNotMatch(awWxml, /北京时间|点击卡片 \+1 次|boundary-tip/);
-  assert.doesNotMatch(awWxml, /class="date-bar"|date-picker|prevDay|nextDay|onPickDate/);
-  assert.match(awWxml, /wx:if="\{\{isPastDate\}\}" class="editing-date-bar"/);
+  assert.doesNotMatch(awWxml, /class="date-bar"|date-picker|prevDay|nextDay|onPickDate|editing-date-bar/);
+  assert.match(awWxml, /summary-date-text/);
+  assert.match(awWxml, /wx:if="\{\{isPastDate\}\}" class="summary-date-tag"/);
   assert.doesNotMatch(awWxml, /[⌃⌄]/);
   assert.match(awWxml, /reflection-chevron/);
   assert.match(awWxml, /bindtap="saveReflection"/);
