@@ -205,7 +205,7 @@ button.sync-retry {
   flex-direction: column;
   justify-content: space-between;
   min-height: 182rpx;
-  padding: 20rpx 18rpx 18rpx;
+  padding: 20rpx 20rpx 18rpx;
   box-sizing: border-box;
   border: 2rpx solid #edf0f3;
   border-radius: 20rpx;
@@ -224,19 +224,17 @@ button.sync-retry {
   align-items: center;
   justify-content: space-between;
   gap: 8rpx;
+  min-height: 44rpx;
 }
 .scene-icon {
   width: 44rpx;
   height: 44rpx;
   flex: none;
 }
-.scene-right {
-  display: flex;
-  align-items: center;
-  gap: 8rpx;
-}
 .scene-count {
-  font-size: 23rpx;
+  flex: none;
+  font-size: 24rpx;
+  line-height: 1;
   color: #99a1ae;
   font-variant-numeric: tabular-nums;
 }
@@ -244,29 +242,17 @@ button.sync-retry {
   color: #9c8050;
   font-weight: 600;
 }
-button.minus-btn {
+.scene-name-row {
   display: flex;
   align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 52rpx;
-  height: 52rpx;
-  margin: -4rpx 0;
-  padding: 0;
-  border: 1rpx solid #d9cdb6;
-  border-radius: 999rpx;
-  background: #fff;
-  color: #9c8050;
-}
-.minus-icon {
-  width: 20rpx;
-  height: 3rpx;
-  border-radius: 2rpx;
-  background: currentColor;
+  justify-content: space-between;
+  gap: 8rpx;
+  min-height: 44rpx;
+  margin: 16rpx 0 12rpx;
 }
 .scene-name {
-  display: block;
-  margin: 14rpx 0 14rpx;
+  flex: 1;
+  min-width: 0;
   color: #354152;
   font-size: 27rpx;
   font-weight: 500;
@@ -274,6 +260,29 @@ button.minus-btn {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+button.minus-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 44rpx;
+  height: 44rpx;
+  margin: 0;
+  padding: 0;
+  border: 1rpx solid #dfd2b8;
+  border-radius: 999rpx;
+  background: #fff;
+  color: #9c8050;
+}
+button.minus-btn-hover {
+  background: #f3eddf;
+}
+.minus-icon {
+  width: 18rpx;
+  height: 2.5rpx;
+  border-radius: 2rpx;
+  background: currentColor;
 }
 .battery-cells {
   display: grid;

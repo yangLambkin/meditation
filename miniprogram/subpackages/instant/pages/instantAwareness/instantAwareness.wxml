@@ -88,18 +88,19 @@
           >
             <view class="scene-top">
               <image class="scene-icon" src="{{item.iconSrc}}" mode="aspectFit" />
-              <view class="scene-right">
-                <text class="scene-count {{item.litCells > 0 ? 'scene-count-on' : ''}}">{{item.litCells}}/{{item.effectiveMaxCells}}</text>
-                <button
-                  wx:if="{{item.litCells > 0}}"
-                  class="minus-btn"
-                  data-key="{{item.sceneKey}}"
-                  catchtap="decrementScene"
-                  aria-label="{{item.name + '减1次'}}"
-                ><view class="minus-icon" aria-hidden="true"></view></button>
-              </view>
+              <text class="scene-count {{item.litCells > 0 ? 'scene-count-on' : ''}}">{{item.litCells}}/{{item.effectiveMaxCells}}</text>
             </view>
-            <text class="scene-name">{{item.name}}</text>
+            <view class="scene-name-row">
+              <text class="scene-name">{{item.name}}</text>
+              <button
+                wx:if="{{item.litCells > 0}}"
+                class="minus-btn"
+                hover-class="minus-btn-hover"
+                data-key="{{item.sceneKey}}"
+                catchtap="decrementScene"
+                aria-label="{{item.name + '减1次'}}"
+              ><view class="minus-icon" aria-hidden="true"></view></button>
+            </view>
             <view class="battery-cells" style="grid-template-columns: repeat({{item.cellCols}}, minmax(0, 1fr));">
               <view
                 wx:for="{{item.cells}}"
