@@ -168,7 +168,7 @@ Page({
     dateWeek: '',
     isPastDate: false,
     totalLitCells: 0,
-    visibleCapacity: 63,
+    visibleCapacity: 91,
     progressPercent: 0,
     activeSceneCount: 0,
     hiddenRecordedCount: 0,

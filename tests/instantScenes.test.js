@@ -357,15 +357,17 @@ test('all instant scene SVG icons exist with explicit theme stroke and no curren
   }
 });
 
-test('instantSceneCatalog defaults match differentiated capacities totaling 63', () => {
+test('instantSceneCatalog defaults match differentiated capacities totaling 91', () => {
   setupWx();
   const cat = require(path.join(ROOT, 'utils/instantSceneCatalog.js'));
   assert.equal(cat.PRESET_SCENES.length, 16);
-  assert.equal(cat.PRESET_SCENES.reduce((sum, s) => sum + s.maxCells, 0), 63);
+  assert.equal(cat.PRESET_SCENES.reduce((sum, s) => sum + s.maxCells, 0), 91);
   const defaultScene = cat.PRESET_SCENES.find(s => s.sceneKey === 'streak_24h');
   assert.equal(defaultScene.name, '默认');
-  assert.equal(defaultScene.maxCells, 1);
-  assert.equal(cat.PRESET_SCENES.find(s => s.sceneKey === 'work').maxCells, 8);
+  assert.equal(defaultScene.maxCells, 10);
+  for (const key of ['work', 'walking', 'parenting', 'focus', 'talk']) {
+    assert.equal(cat.PRESET_SCENES.find(s => s.sceneKey === key).maxCells, 10, key);
+  }
 });
 
 test('instantSceneSettings supports sorting actions and resetting default order', async () => {
