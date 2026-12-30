@@ -11,90 +11,17 @@ button::after {
 .instant-page {
   padding: 28rpx 32rpx calc(56rpx + env(safe-area-inset-bottom));
 }
-.date-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8rpx;
-  margin-bottom: 22rpx;
-  padding: 10rpx 12rpx;
+.editing-date-bar {
+  margin-bottom: 18rpx;
+  padding: 12rpx 20rpx;
   border: 1rpx solid #edf0f3;
-  border-radius: 20rpx;
-  background: #fff;
-}
-.date-picker {
-  flex: 1;
-  min-width: 0;
-}
-button.date-arrow {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 72rpx;
-  height: 72rpx;
-  margin: 0;
-  padding: 0;
   border-radius: 14rpx;
-  background: #f8fafc;
-  color: #8b6e3b;
+  background: #fff;
+  text-align: center;
 }
-button.date-arrow-hover {
-  background: #f3eddf;
-}
-button.date-arrow-disabled {
-  color: #c5ccd6;
-  background: #f8fafc;
-}
-.chevron {
-  width: 15rpx;
-  height: 15rpx;
-  box-sizing: border-box;
-  border-top: 3rpx solid currentColor;
-  border-right: 3rpx solid currentColor;
-}
-.chevron-left {
-  transform: rotate(-135deg);
-  margin-left: 6rpx;
-}
-.chevron-right {
-  transform: rotate(45deg);
-  margin-right: 6rpx;
-}
-.date-picker-trigger {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10rpx;
-  min-height: 72rpx;
-  padding: 0 12rpx;
-}
-.date-main {
-  font-size: 31rpx;
-  font-weight: 600;
-  color: #354152;
-}
-.date-week {
+.editing-date-text {
   font-size: 24rpx;
   color: #7a8493;
-}
-.date-tag {
-  padding: 2rpx 12rpx;
-  border-radius: 999rpx;
-  background: #faf7f0;
-  border: 1rpx solid #e5d9c2;
-  color: #9c8050;
-  font-size: 21rpx;
-}
-.date-caret-icon {
-  flex: none;
-  width: 12rpx;
-  height: 12rpx;
-  margin-top: -5rpx;
-  box-sizing: border-box;
-  border-right: 2rpx solid #99a1ae;
-  border-bottom: 2rpx solid #99a1ae;
-  transform: rotate(45deg);
 }
 .summary-card {
   padding: 26rpx;

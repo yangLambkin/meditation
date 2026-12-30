@@ -12,18 +12,9 @@
   </view>
 
   <block wx:else>
-    <!-- 日期切换栏 -->
-    <view class="date-bar">
-      <button class="date-arrow" bindtap="prevDay" hover-class="date-arrow-hover" aria-label="前一天"><view class="chevron chevron-left" aria-hidden="true"></view></button>
-      <picker class="date-picker" mode="date" value="{{date}}" end="{{today}}" bindchange="onPickDate" aria-label="选择日期">
-        <view class="date-picker-trigger">
-          <text class="date-main">{{dateLabel}}</text>
-          <text class="date-week">{{dateWeek}}</text>
-          <text wx:if="{{dateTag}}" class="date-tag">{{dateTag}}</text>
-          <view class="date-caret-icon" aria-hidden="true"></view>
-        </view>
-      </picker>
-      <button class="date-arrow {{!canGoNext ? 'date-arrow-disabled' : ''}}" bindtap="nextDay" disabled="{{!canGoNext}}" hover-class="date-arrow-hover" aria-label="后一天"><view class="chevron chevron-right" aria-hidden="true"></view></button>
+    <!-- 仅从明细进入编辑历史日期时提示当前日期，当天默认不显示以专注当下 -->
+    <view wx:if="{{isPastDate}}" class="editing-date-bar">
+      <text class="editing-date-text">正在编辑 {{dateLabel}} {{dateWeek}}</text>
     </view>
 
     <!-- 总进度与操作栏 -->

@@ -230,6 +230,8 @@ test('instantAwareness omits clear button, saved label, and Beijing time tip (mo
 
   assert.doesNotMatch(awWxml, /confirmClearDay|pill-clear|>清空</);
   assert.doesNotMatch(awWxml, /北京时间|点击卡片 \+1 次|boundary-tip/);
+  assert.doesNotMatch(awWxml, /class="date-bar"|date-picker|prevDay|nextDay|onPickDate/);
+  assert.match(awWxml, /wx:if="\{\{isPastDate\}\}" class="editing-date-bar"/);
   assert.doesNotMatch(awWxml, /[⌃⌄]/);
   assert.match(awWxml, /reflection-chevron/);
   assert.match(awWxml, /bindtap="saveReflection"/);
@@ -247,6 +249,14 @@ test('instantAwareness omits clear button, saved label, and Beijing time tip (mo
   });
   const page = env.loadPage('subpackages/instant/pages/instantAwareness/instantAwareness.js');
   page._visible = true;
+  const today = require(path.join(ROOT, 'utils/practiceDay.js')).getPracticeDate();
+  const yesterday = require(path.join(ROOT, 'utils/dateUtil.js')).addBusinessDays(today, -1);
+  page.onLoad({ date: today });
+  assert.equal(page.data.isPastDate, false);
+  page.onLoad({ date: yesterday });
+  assert.equal(page.data.isPastDate, true);
+  page.onLoad({ date: today });
+  assert.equal(page.data.isPastDate, false);
   page.data.date = '2026-12-30';
   await page.loadDay('2026-12-30', { force: true });
   assert.equal(page.data.syncStatus, 'idle');

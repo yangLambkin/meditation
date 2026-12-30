@@ -107,8 +107,7 @@ Page({
     date: '',
     dateLabel: '',
     dateWeek: '',
-    dateTag: '',
-    canGoNext: false,
+    isPastDate: false,
     totalLitCells: 0,
     visibleCapacity: 63,
     progressPercent: 0,
@@ -136,6 +135,7 @@ Page({
     const requested = options && typeof options.date === 'string' && dateUtil.isDateLabel(options.date) && options.date <= today
       ? options.date
       : today;
+    this._isHistoryEdit = requested < today;
     this.setData({
       enabled: practiceConfig.practicesEnabled === true && practiceConfig.instantSceneEnabled === true,
       today,
@@ -147,7 +147,12 @@ Page({
   onShow() {
     this._visible = true;
     const today = practiceDay.getPracticeDate();
-    const date = this.data.date > today ? today : (this.data.date || today);
+    const prevDate = this.data.date;
+    const date = (!this._isHistoryEdit || prevDate > today) ? today : (prevDate || today);
+    if (prevDate && prevDate !== date) {
+      this.commitPendingReflection();
+      this.clearFlushTimer();
+    }
     this.setData({ today, date });
     this.updateDateDisplay(date, today);
     if (this._stopPracticeDayWatch) this._stopPracticeDayWatch();
@@ -155,7 +160,11 @@ Page({
       if (!this._visible) return;
       const nextToday = practiceDay.getPracticeDate();
       this.setData({ today: nextToday });
-      this.updateDateDisplay(this.data.date, nextToday);
+      if (!this._isHistoryEdit && this.data.date !== nextToday) {
+        this.switchDate(nextToday);
+      } else {
+        this.updateDateDisplay(this.data.date, nextToday);
+      }
     });
     this.loadDay(date);
     const owner = practiceAuth.getOwner();
@@ -196,8 +205,7 @@ Page({
     this.setData({
       dateLabel: heading.label || date,
       dateWeek: heading.week || '',
-      dateTag: heading.tag || '',
-      canGoNext: date < today
+      isPastDate: !!(date && today && date < today)
     });
   },
 
@@ -297,19 +305,6 @@ Page({
     });
     this.updateDateDisplay(nextDate, this.data.today);
     await this.loadDay(nextDate);
-  },
-
-  prevDay() {
-    this.switchDate(dateUtil.addBusinessDays(this.data.date, -1));
-  },
-
-  nextDay() {
-    if (!this.data.canGoNext) return;
-    this.switchDate(dateUtil.addBusinessDays(this.data.date, 1));
-  },
-
-  onPickDate(event) {
-    this.switchDate(event.detail.value);
   },
 
   openSettings() {
