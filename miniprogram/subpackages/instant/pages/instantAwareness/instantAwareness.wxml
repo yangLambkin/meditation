@@ -25,7 +25,6 @@
       </picker>
       <button class="date-arrow {{!canGoNext ? 'date-arrow-disabled' : ''}}" bindtap="nextDay" disabled="{{!canGoNext}}" hover-class="date-arrow-hover" aria-label="后一天"><view class="chevron chevron-right" aria-hidden="true"></view></button>
     </view>
-    <text class="boundary-tip">点击卡片 +1 次，长按可精准修改</text>
 
     <!-- 总进度与操作栏 -->
     <view class="summary-card">

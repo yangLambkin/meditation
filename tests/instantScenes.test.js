@@ -229,7 +229,7 @@ test('instantAwareness omits clear button, saved label, and Beijing time tip (mo
   const stWxml = fs.readFileSync(path.join(ROOT, 'subpackages/instant/pages/instantSceneSettings/instantSceneSettings.wxml'), 'utf8');
 
   assert.doesNotMatch(awWxml, /confirmClearDay|pill-clear|>清空</);
-  assert.doesNotMatch(awWxml, /北京时间/);
+  assert.doesNotMatch(awWxml, /北京时间|点击卡片 \+1 次|boundary-tip/);
   assert.doesNotMatch(awWxml, /[⌃⌄]/);
   assert.match(awWxml, /reflection-chevron/);
   assert.match(awWxml, /bindtap="saveReflection"/);
