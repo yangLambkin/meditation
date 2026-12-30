@@ -1,10 +1,10 @@
-const practiceAuth = require('../../utils/practiceAuth.js');
-const practiceApi = require('../../utils/practiceApi.js');
-const practiceDay = require('../../utils/practiceDay.js');
-const practiceConfig = require('../../utils/practiceConfig.js');
-const instantSceneApi = require('../../utils/instantSceneApi.js');
-const catalog = require('../../utils/instantSceneCatalog.js');
-const dateUtil = require('../../utils/dateUtil.js');
+const practiceAuth = require('../../../../utils/practiceAuth.js');
+const practiceApi = require('../../../../utils/practiceApi.js');
+const practiceDay = require('../../../../utils/practiceDay.js');
+const practiceConfig = require('../../../../utils/practiceConfig.js');
+const instantSceneApi = require('../../../../utils/instantSceneApi.js');
+const catalog = require('../../../../utils/instantSceneCatalog.js');
+const dateUtil = require('../../../../utils/dateUtil.js');
 
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 const CATEGORY_ORDER = ['high', 'medium', 'challenge', 'custom'];
@@ -299,7 +299,7 @@ Page({
   },
 
   openSettings() {
-    wx.navigateTo({ url: '/pages/instantSceneSettings/instantSceneSettings' });
+    wx.navigateTo({ url: '/subpackages/instant/pages/instantSceneSettings/instantSceneSettings' });
   },
 
   openOldFormFallback() {

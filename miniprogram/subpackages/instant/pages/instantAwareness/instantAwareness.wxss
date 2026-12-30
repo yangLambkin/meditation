@@ -1,5 +1,5 @@
-@import "../../styles/practiceForm.wxss";
-@import "../../styles/sectionRecordsEntry.wxss";
+@import "../../../../styles/practiceForm.wxss";
+@import "../../../../styles/sectionRecordsEntry.wxss";
 
 page {
   background: #f8fafc;

@@ -189,7 +189,7 @@ test('instantSceneApi isolates pending outbox by account and rejects failed loca
 
 test('instantAwareness increments by 1, caps without resetting, supports minus/edit/clear', () => {
   const env = setupWx();
-  const page = env.loadPage('pages/instantAwareness/instantAwareness.js');
+  const page = env.loadPage('subpackages/instant/pages/instantAwareness/instantAwareness.js');
   page._visible = true;
   page._owner = require(path.join(ROOT, 'utils/practiceAuth.js')).getOwner();
   page.data.bound = true;
@@ -245,7 +245,7 @@ test('instantSceneSettings supports sorting actions and resetting default order'
       opt.success({ statusCode: 200, header: {}, data: { success: true, data: { scenes: baseScenes, hasCustomOrder: false } } });
     }
   });
-  const page = env.loadPage('pages/instantSceneSettings/instantSceneSettings.js');
+  const page = env.loadPage('subpackages/instant/pages/instantSceneSettings/instantSceneSettings.js');
   page._owner = require(path.join(ROOT, 'utils/practiceAuth.js')).getOwner();
   page.applySceneList({ scenes: baseScenes, hasCustomOrder: false });
 
@@ -314,7 +314,7 @@ test('practicePage routes instant to instantAwareness and loads new stats paradi
   home._homeCardAccount = require(path.join(ROOT, 'utils/practicePreferences.js')).currentAccountKey();
   home._homeCardOwner = JSON.stringify(require(path.join(ROOT, 'utils/practiceAuth.js')).getOwner());
   home.openPracticeCard({ currentTarget: { dataset: { type: 'instant' } } });
-  assert.match(env.navigations.at(-1), /\/pages\/instantAwareness\/instantAwareness\?date=2026-12-30/);
+  assert.match(env.navigations.at(-1), /\/subpackages\/instant\/pages\/instantAwareness\/instantAwareness\?date=2026-12-30/);
 
   const hist = createPracticePage('history');
   hist.data = JSON.parse(JSON.stringify(hist.data));

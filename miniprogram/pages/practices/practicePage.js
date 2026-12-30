@@ -547,14 +547,14 @@ module.exports = function createPracticePage(screen = 'home') { return {
   },
   openInstantSceneDay(event) {
     const date = event.currentTarget.dataset.date || this.data.displayToday;
-    wx.navigateTo({ url: `/pages/instantAwareness/instantAwareness?date=${encodeURIComponent(date)}` });
+    wx.navigateTo({ url: `/subpackages/instant/pages/instantAwareness/instantAwareness?date=${encodeURIComponent(date)}` });
   },
   editDetailScene() {
     const detail = this.data.detail;
     if (!detail || !detail.isInstantScene) return;
     const date = detail.recordDate;
     this.setData({ detail: null });
-    wx.navigateTo({ url: `/pages/instantAwareness/instantAwareness?date=${encodeURIComponent(date)}` });
+    wx.navigateTo({ url: `/subpackages/instant/pages/instantAwareness/instantAwareness?date=${encodeURIComponent(date)}` });
   },
   async readHistoryCustom(period, range) {
     const history = this._history;
@@ -1136,7 +1136,7 @@ module.exports = function createPracticePage(screen = 'home') { return {
     }
     if (type === 'sitting') return this.openSittingForm();
     if (type === 'instant' && instantSceneApi.enabled()) {
-      wx.navigateTo({ url: `/pages/instantAwareness/instantAwareness?date=${encodeURIComponent(this.data.displayToday)}` });
+      wx.navigateTo({ url: `/subpackages/instant/pages/instantAwareness/instantAwareness?date=${encodeURIComponent(this.data.displayToday)}` });
       return;
     }
     this.openForm(type);
@@ -1613,7 +1613,7 @@ module.exports = function createPracticePage(screen = 'home') { return {
     }
     if (typeof requested === 'string') {
       if (requested === 'instant' && instantSceneApi.enabled()) {
-        wx.navigateTo({ url: `/pages/instantAwareness/instantAwareness?date=${encodeURIComponent(this.data.displayToday)}` });
+        wx.navigateTo({ url: `/subpackages/instant/pages/instantAwareness/instantAwareness?date=${encodeURIComponent(this.data.displayToday)}` });
         return;
       }
       if (TYPE_MAP[requested] && requested !== 'all' && requested !== 'sitting') this.openForm(requested);
@@ -1635,7 +1635,7 @@ module.exports = function createPracticePage(screen = 'home') { return {
       if (choice.practiceId) return practiceEntry.openCustomRecord(this, owner, choice);
       if (choice.type === 'sitting') return this.openSittingForm();
       if (choice.type === 'instant' && instantSceneApi.enabled()) {
-        wx.navigateTo({ url: `/pages/instantAwareness/instantAwareness?date=${encodeURIComponent(this.data.displayToday)}` });
+        wx.navigateTo({ url: `/subpackages/instant/pages/instantAwareness/instantAwareness?date=${encodeURIComponent(this.data.displayToday)}` });
         return;
       }
       this.openForm(choice.type);
@@ -1969,7 +1969,7 @@ module.exports = function createPracticePage(screen = 'home') { return {
       wx.showActionSheet({
         itemList: ['编辑当天场景'],
         success: () => {
-          wx.navigateTo({ url: `/pages/instantAwareness/instantAwareness?date=${encodeURIComponent(record.recordDate)}` });
+          wx.navigateTo({ url: `/subpackages/instant/pages/instantAwareness/instantAwareness?date=${encodeURIComponent(record.recordDate)}` });
         }
       });
       return;

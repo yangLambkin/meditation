@@ -20,7 +20,7 @@ function customEntryVisible(owner, practiceId) {
 function switchToRecords({ type, practiceId }, owner) {
   if (practiceId && !customEntryVisible(owner, practiceId)) return;
   if (!practiceId && type === 'instant' && instantSceneApi.enabled()) {
-    wx.navigateTo({ url: '/pages/instantAwareness/instantAwareness' });
+    wx.navigateTo({ url: '/subpackages/instant/pages/instantAwareness/instantAwareness' });
     return;
   }
   const request = practiceId ? { owner, practiceId } : type;

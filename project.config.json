@@ -75,7 +75,20 @@
   "compileType": "miniprogram",
   "srcMiniprogramRoot": "miniprogram/",
   "packOptions": {
-    "ignore": [],
+    "ignore": [
+      { "type": "file", "value": "modules/timer/definition.js" },
+      { "type": "file", "value": "modules/timer/view.wxss" },
+      { "type": "file", "value": "modules/timer/view.wxml" },
+      { "type": "file", "value": "modules/timer/runtime.js" },
+      { "type": "file", "value": "modules/timer/index.js" },
+      { "type": "file", "value": "modules/timer/README.md" },
+      { "type": "file", "value": "modules/timer/SOURCE.md" },
+      { "type": "file", "value": "modules/timer-v307/README.md" },
+      { "type": "file", "value": "images/practice-share.svg" },
+      { "type": "file", "value": "images/practice-share-timeline.svg" },
+      { "type": "file", "value": "images/daily-share.svg" },
+      { "type": "file", "value": "miniprogram_npm/lunar-javascript/index.js.map" }
+    ],
     "include": []
   },
   "editorSetting": {

@@ -1,4 +1,4 @@
-@import "../practiceSettings/practiceSettings.wxss";
+@import "../../../../pages/practiceSettings/practiceSettings.wxss";
 
 .scene-row-icon {
   flex: none;

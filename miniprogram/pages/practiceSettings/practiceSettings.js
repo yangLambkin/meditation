@@ -85,6 +85,6 @@ Page({
   },
 
   openInstantSceneSettings() {
-    wx.navigateTo({ url: '/pages/instantSceneSettings/instantSceneSettings' });
+    wx.navigateTo({ url: '/subpackages/instant/pages/instantSceneSettings/instantSceneSettings' });
   }
 });

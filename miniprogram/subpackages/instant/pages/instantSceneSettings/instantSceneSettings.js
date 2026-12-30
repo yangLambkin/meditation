@@ -1,7 +1,7 @@
-const practiceAuth = require('../../utils/practiceAuth.js');
-const practiceApi = require('../../utils/practiceApi.js');
-const instantSceneApi = require('../../utils/instantSceneApi.js');
-const catalog = require('../../utils/instantSceneCatalog.js');
+const practiceAuth = require('../../../../utils/practiceAuth.js');
+const practiceApi = require('../../../../utils/practiceApi.js');
+const instantSceneApi = require('../../../../utils/instantSceneApi.js');
+const catalog = require('../../../../utils/instantSceneCatalog.js');
 
 const DEFAULT_PRESET_INDEX = new Map(catalog.PRESET_SCENES.map(item => [item.sceneKey, item.defaultOrder]));
 
