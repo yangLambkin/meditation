@@ -1,0 +1,7 @@
+{
+  "navigationBarTitleText": "即刻觉察设置",
+  "enablePullDownRefresh": true,
+  "usingComponents": {
+    "student-binding-reminder": "/components/student-binding-reminder/student-binding-reminder"
+  }
+}

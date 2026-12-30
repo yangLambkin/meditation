@@ -1,0 +1,219 @@
+@import "../practiceSettings/practiceSettings.wxss";
+
+.scene-row-icon {
+  flex: none;
+  width: 44rpx;
+  height: 44rpx;
+}
+.entry-row {
+  gap: 16rpx;
+}
+.name-line {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  min-width: 0;
+}
+.name-line .entry-name {
+  flex: initial;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.custom-tag {
+  flex: none;
+  padding: 2rpx 10rpx;
+  border-radius: 8rpx;
+  background: #faf7f0;
+  border: 1rpx solid #e5d9c2;
+  color: #9c8050;
+  font-size: 20rpx;
+  line-height: 1.4;
+}
+button.row-edit {
+  padding: 0 10rpx;
+  font-size: 25rpx;
+  line-height: 60rpx;
+}
+.sort-tip {
+  display: block;
+  margin: 0 6rpx 16rpx;
+  color: #7a8493;
+  font-size: 24rpx;
+  line-height: 1.5;
+}
+.sort-row {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  min-height: 98rpx;
+  padding: 16rpx 0;
+}
+.sort-row + .sort-row {
+  border-top: 1rpx solid #edf0f3;
+}
+.sort-copy {
+  flex: 1;
+  min-width: 0;
+}
+.sort-actions {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  flex: none;
+}
+button.sort-btn {
+  width: auto;
+  min-width: 60rpx;
+  height: 58rpx;
+  margin: 0;
+  padding: 0 14rpx;
+  border: 1rpx solid #e5d9c2;
+  border-radius: 12rpx;
+  background: #faf7f0;
+  color: #8b6e3b;
+  font-size: 23rpx;
+  line-height: 56rpx;
+}
+button.sort-btn[disabled] {
+  border-color: #edf0f3;
+  background: #f5f7fa;
+  color: #c2c8d1;
+}
+button.reset-order-btn {
+  width: 100%;
+  margin: 24rpx 0 0;
+  border: 1rpx solid #d9cdb6;
+  border-radius: 18rpx;
+  background: #fff;
+  color: #9c8050;
+  font-size: 27rpx;
+  line-height: 82rpx;
+}
+.readonly-name {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+  padding: 16rpx 20rpx;
+  border-radius: 16rpx;
+  background: #f8fafc;
+  font-size: 29rpx;
+}
+.text-input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 84rpx;
+  padding: 0 22rpx;
+  border: 2rpx solid #edf0f3;
+  border-radius: 16rpx;
+  background: #fff;
+  font-size: 28rpx;
+}
+.icon-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10rpx;
+}
+button.icon-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6rpx;
+  width: 100%;
+  height: 104rpx;
+  margin: 0;
+  padding: 8rpx 4rpx;
+  border: 2rpx solid #edf0f3;
+  border-radius: 16rpx;
+  background: #fff;
+  color: #7a8493;
+  line-height: 1.2;
+}
+button.icon-choice.selected {
+  border-color: #b29764;
+  background: #faf7f0;
+  color: #9c8050;
+}
+.icon-choice-img {
+  width: 40rpx;
+  height: 40rpx;
+}
+.icon-choice-label {
+  font-size: 21rpx;
+}
+.stepper-row {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+}
+button.stepper-btn {
+  flex: none;
+  width: 84rpx;
+  height: 78rpx;
+  margin: 0;
+  padding: 0;
+  border: 1rpx solid #e5d9c2;
+  border-radius: 14rpx;
+  background: #faf7f0;
+  color: #8b6e3b;
+  font-size: 32rpx;
+  line-height: 76rpx;
+}
+.stepper-input {
+  flex: 1;
+  height: 78rpx;
+  border: 2rpx solid #edf0f3;
+  border-radius: 14rpx;
+  background: #fff;
+  text-align: center;
+  font-size: 34rpx;
+  font-weight: 600;
+  color: #354152;
+}
+.preset-chips {
+  display: flex;
+  gap: 12rpx;
+  margin-top: 14rpx;
+}
+button.chip {
+  flex: 1;
+  width: auto;
+  height: 60rpx;
+  margin: 0;
+  padding: 0 12rpx;
+  border: 1rpx solid #edf0f3;
+  border-radius: 12rpx;
+  background: #f8fafc;
+  color: #7a8493;
+  font-size: 23rpx;
+  line-height: 58rpx;
+}
+button.chip.selected {
+  border-color: #d9cdb6;
+  background: #faf7f0;
+  color: #9c8050;
+  font-weight: 600;
+}
+.form-error {
+  display: block;
+  margin-top: 16rpx;
+  color: #b46f5e;
+  font-size: 24rpx;
+  line-height: 1.5;
+}
+.delete-zone {
+  margin-top: 24rpx;
+  padding-top: 20rpx;
+  border-top: 1rpx solid #edf0f3;
+}
+button.delete-scene-btn {
+  width: 100%;
+  margin: 0;
+  border: 1rpx solid #eccbc4;
+  border-radius: 16rpx;
+  background: #fdf6f5;
+  color: #b46f5e;
+  font-size: 26rpx;
+  line-height: 76rpx;
+}

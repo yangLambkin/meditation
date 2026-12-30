@@ -1,9 +1,11 @@
 const preferences = require('../../utils/practicePreferences.js');
+const practiceConfig = require('../../utils/practiceConfig.js');
 const customPractices = require('./customPractices.js');
 
 Page({
   ...customPractices,
-  data: { ...customPractices.data, recordsVisible: true, entries: [], visibleCount: 0, hiddenCount: 0, error: '' },
+  data: { ...customPractices.data, recordsVisible: true, entries: [], visibleCount: 0, hiddenCount: 0, error: '',
+    instantSceneEnabled: practiceConfig.practicesEnabled === true && practiceConfig.instantSceneEnabled === true },
 
   onShow() {
     this.loadPreferences();
@@ -80,5 +82,9 @@ Page({
 
   restoreAll() {
     if (this.savePreferences([])) wx.showToast({ title: '已显示全部系统功课', icon: 'success' });
+  },
+
+  openInstantSceneSettings() {
+    wx.navigateTo({ url: '/pages/instantSceneSettings/instantSceneSettings' });
   }
 });

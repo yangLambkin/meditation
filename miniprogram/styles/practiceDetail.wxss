@@ -6,3 +6,8 @@
 .detail-section { margin-top: 30rpx; }
 .detail-text { display: block; white-space: pre-wrap; word-break: break-all; font-size: 27rpx; line-height: 1.8; color: #596273; }
 .muted { color: #a7afbb; }
+.instant-detail-list { margin-top: 12rpx; border: 1rpx solid #edf0f3; border-radius: 16rpx; padding: 8rpx 20rpx; background: #fafbfd; }
+.instant-detail-row { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; padding: 14rpx 0; }
+.instant-detail-row + .instant-detail-row { border-top: 1rpx solid #edf0f3; }
+.instant-detail-name { flex: 1; min-width: 0; font-size: 26rpx; color: #354152; }
+.instant-detail-val { flex: none; font-size: 25rpx; color: #9c8050; font-weight: 500; font-variant-numeric: tabular-nums; }

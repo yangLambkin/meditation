@@ -5,6 +5,8 @@
     "pages/practices/practices",
     "pages/practiceHistory/practiceHistory",
     "pages/practiceSettings/practiceSettings",
+    "pages/instantAwareness/instantAwareness",
+    "pages/instantSceneSettings/instantSceneSettings",
     "pages/recorder/recorder",
     "pages/daily/daily1",
     "pages/me/me",

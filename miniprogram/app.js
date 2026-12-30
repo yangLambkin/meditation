@@ -259,9 +259,14 @@ App({
 
   resumePracticeRecords() {
     // 新 OpenAPI 分支独立续传，不阻塞静坐原记录、统计及旧必经同步。
-    return Promise.resolve().then(() => require('./utils/practiceMirror.js').resume()).catch(error => {
-      console.warn('功课记录待上传，已保留本机任务:', error && error.message);
-    });
+    return Promise.all([
+      Promise.resolve().then(() => require('./utils/practiceMirror.js').resume()).catch(error => {
+        console.warn('功课记录待上传，已保留本机任务:', error && error.message);
+      }),
+      Promise.resolve().then(() => require('./utils/instantSceneApi.js').flushOutbox()).catch(error => {
+        console.warn('即刻觉察场景待上传，已保留本机任务:', error && error.message);
+      })
+    ]);
   },
 
   refreshRecordBackups() {

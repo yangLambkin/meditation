@@ -1,0 +1,175 @@
+<view class="instant-page">
+  <view wx:if="{{!enabled}}" class="state-card">
+    <text class="state-title">场景觉察准备中</text>
+    <text class="state-message">暂未开启新版场景模式，请返回「记录」页使用原有记录方式。</text>
+    <button class="outline-button" bindtap="openOldFormFallback">返回记录页</button>
+  </view>
+
+  <view wx:elif="{{!bound && !loading}}" class="state-card">
+    <text class="state-title">请先绑定学号</text>
+    <text class="state-message">绑定必经账号后即可跨设备保存和同步场景觉察记录。</text>
+    <button class="primary-button bind-btn" bindtap="goBind">前往「我」</button>
+  </view>
+
+  <block wx:else>
+    <!-- 日期切换栏 -->
+    <view class="date-bar">
+      <button class="date-arrow" bindtap="prevDay" aria-label="前一天">‹</button>
+      <picker mode="date" value="{{date}}" end="{{today}}" bindchange="onPickDate" aria-label="选择日期">
+        <view class="date-picker-trigger">
+          <text class="date-main">{{dateLabel}}</text>
+          <text class="date-week">{{dateWeek}}</text>
+          <text wx:if="{{dateTag}}" class="date-tag">{{dateTag}}</text>
+          <text class="date-caret">⌄</text>
+        </view>
+      </picker>
+      <button class="date-arrow {{!canGoNext ? 'date-arrow-disabled' : ''}}" bindtap="nextDay" disabled="{{!canGoNext}}" aria-label="后一天">›</button>
+    </view>
+    <text class="boundary-tip">北京时间 02:00 切换新的一天 · 点击卡片 +1 次，长按可精准修改</text>
+
+    <!-- 总进度与操作栏 -->
+    <view class="summary-card">
+      <view class="summary-top">
+        <view class="summary-numbers">
+          <view class="total-line">
+            <text class="total-value">{{totalLitCells}}</text>
+            <text class="total-denom">/ {{visibleCapacity}} 次</text>
+          </view>
+          <text class="total-sub">已觉察 {{activeSceneCount}} 个场景</text>
+        </view>
+        <view class="summary-actions">
+          <button class="pill-btn" bindtap="openSettings">场景设置</button>
+          <button class="pill-btn pill-clear" bindtap="confirmClearDay" disabled="{{!totalLitCells}}">清空</button>
+        </view>
+      </view>
+      <view class="progress-track">
+        <view class="progress-fill" style="width: {{visibleCapacity > 0 ? (totalLitCells * 100 / visibleCapacity > 100 ? 100 : totalLitCells * 100 / visibleCapacity) : 0}}%;"></view>
+      </view>
+      <view wx:if="{{syncStatus !== 'idle'}}" class="sync-row">
+        <button wx:if="{{syncStatus === 'error'}}" class="sync-retry" bindtap="retrySync">{{syncText}}</button>
+        <text wx:else class="sync-label {{syncStatus === 'synced' ? 'sync-ok' : ''}}">{{syncText}}</text>
+      </view>
+    </view>
+
+    <view wx:if="{{error}}" class="notice-card" aria-role="alert">
+      <text>{{error}}</text>
+      <button class="inline-link" bindtap="onPullDownRefresh">重试</button>
+    </view>
+
+    <!-- 已隐藏/已删除但当日仍有记录 -->
+    <view wx:if="{{hiddenRecordedCount > 0}}" class="notice-card hidden-note">
+      <view class="hidden-note-head" bindtap="toggleHiddenItems">
+        <text>另有已隐藏/已删除场景的记录共 {{hiddenRecordedCount}} 次</text>
+        <text class="inline-link">{{showHiddenItems ? '收起' : '查看'}}</text>
+      </view>
+      <view wx:if="{{showHiddenItems}}" class="hidden-note-list">
+        <view class="hidden-note-row" wx:for="{{hiddenRecordedItems}}" wx:key="sceneKey">
+          <image class="mini-icon" src="{{item.iconSrc}}" mode="aspectFit" />
+          <text class="hidden-name">{{item.name}}{{item.isDeleted ? '（已删除）' : '（已隐藏）'}}</text>
+          <text class="hidden-count">{{item.litCells}} 次</text>
+        </view>
+      </view>
+    </view>
+
+    <!-- 旧版手填记录共存提示 -->
+    <view wx:if="{{legacySummary.recordCount > 0}}" class="legacy-banner">
+      <text>当日另有旧版手填记录 {{legacySummary.recordCount}} 条（共 {{legacySummary.totalCount}} 次），未分配到具体场景，可在「明细与统计」查看。</text>
+    </view>
+
+    <!-- 场景卡片矩阵 -->
+    <view wx:if="{{loading && !scenes.length}}" class="empty-card">
+      <text>正在加载今日场景…</text>
+    </view>
+    <view wx:elif="{{!scenes.length}}" class="empty-card">
+      <text class="empty-title">暂无显示的场景</text>
+      <text class="empty-sub">在「场景设置」中开启或新建你需要觉察的日常场景。</text>
+      <button class="primary-button empty-btn" bindtap="openSettings">前往场景设置</button>
+    </view>
+    <block wx:else>
+      <view class="scene-group" wx:for="{{groups}}" wx:for-item="group" wx:key="key">
+        <text wx:if="{{group.label}}" class="group-label">{{group.label}}</text>
+        <view class="scene-grid">
+          <view
+            class="scene-card {{item.litCells > 0 ? 'scene-card-active' : ''}}"
+            wx:for="{{group.scenes}}"
+            wx:key="sceneKey"
+            data-key="{{item.sceneKey}}"
+            bindtap="incrementScene"
+            catchlongpress="openSceneEditor"
+            hover-class="scene-card-hover"
+            aria-role="button"
+            aria-label="{{item.name + '，已完成' + item.litCells + '次，上限' + item.maxCells + '次，点击加1次，长按编辑'}}"
+          >
+            <view class="scene-top">
+              <image class="scene-icon" src="{{item.iconSrc}}" mode="aspectFit" />
+              <view class="scene-right">
+                <text class="scene-count {{item.litCells > 0 ? 'scene-count-on' : ''}}">{{item.litCells}}/{{item.effectiveMaxCells}}</text>
+                <button
+                  wx:if="{{item.litCells > 0}}"
+                  class="minus-btn"
+                  data-key="{{item.sceneKey}}"
+                  catchtap="decrementScene"
+                  aria-label="{{item.name + '减1次'}}"
+                >－</button>
+              </view>
+            </view>
+            <text class="scene-name">{{item.name}}</text>
+            <view class="battery-cells" style="grid-template-columns: repeat({{item.cellCols}}, minmax(0, 1fr));">
+              <view
+                wx:for="{{item.cells}}"
+                wx:for-item="on"
+                wx:for-index="cellIdx"
+                wx:key="cellIdx"
+                class="battery-cell {{on ? 'battery-cell-on' : ''}}"
+              ></view>
+            </view>
+          </view>
+        </view>
+      </view>
+    </block>
+
+    <!-- 当日整体感悟 -->
+    <view class="reflection-card">
+      <view class="reflection-head" bindtap="toggleReflection">
+        <text class="reflection-title">今日感悟</text>
+        <text class="reflection-meta">{{reflection ? reflection.length + ' 字' : '选填'}} {{showReflection ? '⌃' : '⌄'}}</text>
+      </view>
+      <block wx:if="{{showReflection}}">
+        <textarea
+          class="reflection-input"
+          value="{{reflection}}"
+          maxlength="5000"
+          placeholder="记录今天在各个场景里醒来的体会……"
+          bindinput="onReflectionInput"
+        />
+        <text class="reflection-count">{{reflection.length}} / 5000</text>
+      </block>
+    </view>
+  </block>
+
+  <!-- 长按精准修订弹窗 -->
+  <view wx:if="{{editTarget}}" class="modal">
+    <view class="modal-mask" bindtap="closeSceneEditor" catchtouchmove="noop"></view>
+    <view class="dialog" catchtap="noop" aria-role="dialog" aria-label="修改场景次数">
+      <view class="dialog-header">
+        <view class="dialog-title-wrap">
+          <image class="dialog-icon" src="{{editTarget.iconSrc}}" mode="aspectFit" />
+          <text class="dialog-title">{{editTarget.name}}</text>
+        </view>
+        <button class="dialog-close" bindtap="closeSceneEditor">关闭</button>
+      </view>
+      <text class="dialog-sub">当前上限 {{editTarget.maxCells}} 次（如需修改上限或隐藏，请前往「场景设置」）</text>
+      <view class="edit-stepper">
+        <button class="edit-step-btn" data-delta="-1" bindtap="stepEditValue">－</button>
+        <input class="edit-step-input" type="number" maxlength="2" value="{{editValue}}" bindinput="onEditValueInput" />
+        <button class="edit-step-btn" data-delta="1" bindtap="stepEditValue">＋</button>
+      </view>
+      <text wx:if="{{editError}}" class="edit-error">{{editError}}</text>
+      <view class="dialog-footer">
+        <button class="secondary-button" bindtap="clearSingleScene">清零</button>
+        <button class="primary-button" bindtap="saveSceneEditor">确定</button>
+      </view>
+    </view>
+  </view>
+</view>
+<student-binding-reminder verify="{{requiresBinding}}" bind:bindingchange="onBindingChange" />

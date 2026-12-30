@@ -1,0 +1,510 @@
+const practiceAuth = require('../../utils/practiceAuth.js');
+const practiceApi = require('../../utils/practiceApi.js');
+const practiceDay = require('../../utils/practiceDay.js');
+const practiceConfig = require('../../utils/practiceConfig.js');
+const instantSceneApi = require('../../utils/instantSceneApi.js');
+const catalog = require('../../utils/instantSceneCatalog.js');
+const dateUtil = require('../../utils/dateUtil.js');
+
+const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+const CATEGORY_ORDER = ['high', 'medium', 'challenge', 'custom'];
+const FLUSH_DEBOUNCE_MS = 600;
+
+function formatDateHeading(date, today) {
+  if (!dateUtil.isDateLabel(date)) return '';
+  const [, m, d] = date.split('-').map(Number);
+  const dt = new Date(Date.parse(`${date}T00:00:00Z`));
+  const week = WEEKDAYS[dt.getUTCDay()] || '';
+  const tag = date === today ? '今天' : date === dateUtil.addBusinessDays(today, -1) ? '昨天' : '';
+  return { label: `${m}月${d}日`, week, tag };
+}
+
+function buildCells(litCells, effectiveMaxCells) {
+  const total = Math.max(1, Math.min(20, Number(effectiveMaxCells) || 10));
+  const lit = Math.max(0, Math.min(total, Number(litCells) || 0));
+  const cells = [];
+  for (let i = 0; i < total; i++) cells.push(i < lit ? 1 : 0);
+  return { cells, cols: total > 10 ? 10 : total };
+}
+
+function decorateDayScene(scene) {
+  const effectiveMax = Math.max(Number(scene.effectiveMaxCells || scene.maxCells || 10), Number(scene.litCells || 0));
+  const { cells, cols } = buildCells(scene.litCells, effectiveMax);
+  const lit = Number(scene.litCells) || 0;
+  return {
+    ...scene,
+    litCells: lit,
+    maxCells: Number(scene.maxCells) || 10,
+    effectiveMaxCells: effectiveMax,
+    iconSrc: catalog.iconPath(scene.iconKey),
+    cells,
+    cellCols: cols,
+    isFull: lit >= Number(scene.maxCells || 10)
+  };
+}
+
+function buildGroups(scenes, hasCustomOrder) {
+  if (hasCustomOrder) {
+    return [{ key: 'custom_order', label: '', scenes }];
+  }
+  const map = new Map();
+  for (const scene of scenes) {
+    const key = scene.category || 'custom';
+    const list = map.get(key) || [];
+    list.push(scene);
+    map.set(key, list);
+  }
+  return CATEGORY_ORDER
+    .filter(key => map.has(key))
+    .map(key => ({ key, label: catalog.CATEGORY_LABELS[key] || '', scenes: map.get(key) }));
+}
+
+function fallbackDay(date, cachedScenes) {
+  const base = cachedScenes && Array.isArray(cachedScenes.scenes)
+    ? cachedScenes.scenes.filter(s => !s.isHidden)
+    : catalog.PRESET_SCENES;
+  const visibleCapacity = base.reduce((sum, s) => sum + (Number(s.maxCells) || 10), 0);
+  return {
+    date,
+    version: 0,
+    totalLitCells: 0,
+    visibleCapacity,
+    activeSceneCount: 0,
+    hiddenRecordedCount: 0,
+    hasCustomOrder: !!(cachedScenes && cachedScenes.hasCustomOrder),
+    reflection: '',
+    scenes: base.map(s => ({ ...s, litCells: 0, effectiveMaxCells: Number(s.maxCells) || 10, nameSnapshot: null })),
+    hiddenRecordedItems: [],
+    legacySummary: { recordCount: 0, totalCount: 0 }
+  };
+}
+
+function recalcDay(rawDay) {
+  const scenes = rawDay.scenes || [];
+  const hidden = rawDay.hiddenRecordedItems || [];
+  const visibleSum = scenes.reduce((sum, s) => sum + (Number(s.litCells) || 0), 0);
+  const hiddenSum = hidden.reduce((sum, s) => sum + (Number(s.litCells) || 0), 0);
+  const visibleCapacity = scenes.reduce((sum, s) => sum + (Number(s.maxCells) || 10), 0);
+  const activeSceneCount = scenes.filter(s => Number(s.litCells) > 0).length +
+    hidden.filter(s => Number(s.litCells) > 0).length;
+  return {
+    ...rawDay,
+    totalLitCells: visibleSum + hiddenSum,
+    hiddenRecordedCount: hiddenSum,
+    visibleCapacity,
+    activeSceneCount
+  };
+}
+
+Page({
+  data: {
+    enabled: true,
+    bound: true,
+    requiresBinding: false,
+    loading: false,
+    error: '',
+    today: '',
+    date: '',
+    dateLabel: '',
+    dateWeek: '',
+    dateTag: '',
+    canGoNext: false,
+    totalLitCells: 0,
+    visibleCapacity: 160,
+    activeSceneCount: 0,
+    hiddenRecordedCount: 0,
+    hiddenRecordedItems: [],
+    showHiddenItems: false,
+    hasCustomOrder: false,
+    scenes: [],
+    groups: [],
+    legacySummary: { recordCount: 0, totalCount: 0 },
+    reflection: '',
+    showReflection: false,
+    syncStatus: 'idle',
+    syncText: '',
+    editTarget: null,
+    editValue: '',
+    editError: ''
+  },
+
+  onLoad(options = {}) {
+    const today = practiceDay.getPracticeDate();
+    const requested = options && typeof options.date === 'string' && dateUtil.isDateLabel(options.date) && options.date <= today
+      ? options.date
+      : today;
+    this.setData({
+      enabled: practiceConfig.practicesEnabled === true && practiceConfig.instantSceneEnabled === true,
+      today,
+      date: requested
+    });
+    this.updateDateDisplay(requested, today);
+  },
+
+  onShow() {
+    this._visible = true;
+    const today = practiceDay.getPracticeDate();
+    const date = this.data.date > today ? today : (this.data.date || today);
+    this.setData({ today, date });
+    this.updateDateDisplay(date, today);
+    this.loadDay(date);
+    const owner = practiceAuth.getOwner();
+    if (owner && instantSceneApi.getPendingDates(owner).length) {
+      this.flushNow();
+    }
+  },
+
+  onHide() {
+    this._visible = false;
+    this.clearFlushTimer();
+    this.flushNow();
+  },
+
+  onUnload() {
+    this._visible = false;
+    this.clearFlushTimer();
+    this.flushNow();
+  },
+
+  async onPullDownRefresh() {
+    try {
+      await this.flushNow();
+      await this.loadDay(this.data.date, { force: true });
+    } finally {
+      wx.stopPullDownRefresh();
+    }
+  },
+
+  updateDateDisplay(date, today) {
+    const heading = formatDateHeading(date, today);
+    this.setData({
+      dateLabel: heading.label || date,
+      dateWeek: heading.week || '',
+      dateTag: heading.tag || '',
+      canGoNext: date < today
+    });
+  },
+
+  ownerCurrent(owner) {
+    return practiceApi.sameOwner(owner, practiceAuth.getOwner());
+  },
+
+  applyDaySnapshot(rawDay) {
+    const normalized = recalcDay(rawDay);
+    this._rawDay = normalized;
+    const decorated = (normalized.scenes || []).map(decorateDayScene);
+    const hiddenItems = (normalized.hiddenRecordedItems || []).map(item => ({
+      ...item,
+      iconSrc: catalog.iconPath(item.iconKey)
+    }));
+    const pending = this._owner ? instantSceneApi.getPendingDay(this._owner, normalized.date) : null;
+    this.setData({
+      totalLitCells: normalized.totalLitCells,
+      visibleCapacity: normalized.visibleCapacity,
+      activeSceneCount: normalized.activeSceneCount,
+      hiddenRecordedCount: normalized.hiddenRecordedCount,
+      hiddenRecordedItems: hiddenItems,
+      hasCustomOrder: !!normalized.hasCustomOrder,
+      scenes: decorated,
+      groups: buildGroups(decorated, !!normalized.hasCustomOrder),
+      legacySummary: normalized.legacySummary || { recordCount: 0, totalCount: 0 },
+      reflection: normalized.reflection || '',
+      ...(pending ? { syncStatus: pending.lastError ? 'error' : 'pending', syncText: pending.lastError ? '待同步 · 重试' : '待同步' } : {})
+    });
+  },
+
+  async loadDay(date, { force = false } = {}) {
+    if (!this.data.enabled) return;
+    const owner = practiceAuth.getOwner();
+    if (!owner) {
+      this._owner = null;
+      this._rawDay = null;
+      this.setData({ bound: false, requiresBinding: true, loading: false, scenes: [], groups: [], error: '' });
+      return;
+    }
+    this._owner = owner;
+    const req = this._loadReq = {};
+    const pending = instantSceneApi.getPendingDay(owner, date);
+    const cachedDay = !force ? instantSceneApi.getCachedDay(owner, date) : null;
+    if (cachedDay) {
+      this.applyDaySnapshot(pending ? instantSceneApi.applyPendingToDay(cachedDay, pending) : cachedDay);
+    } else if (!this._rawDay || this._rawDay.date !== date) {
+      const seed = fallbackDay(date, instantSceneApi.getCachedScenes(owner));
+      this.applyDaySnapshot(pending ? instantSceneApi.applyPendingToDay(seed, pending) : seed);
+    }
+    this.setData({ bound: true, requiresBinding: false, loading: !cachedDay, error: '' });
+
+    try {
+      const serverDay = await instantSceneApi.getDay(owner, date);
+      if (this._loadReq !== req || !this.ownerCurrent(owner) || this.data.date !== date) return;
+      const latestPending = instantSceneApi.getPendingDay(owner, date);
+      this.applyDaySnapshot(latestPending ? instantSceneApi.applyPendingToDay(serverDay, latestPending) : serverDay);
+      if (!latestPending) this.setData({ syncStatus: 'synced', syncText: '已保存' });
+    } catch (err) {
+      if (this._loadReq !== req || !this.ownerCurrent(owner) || this.data.date !== date) return;
+      const requiresBinding = ['AUTH_REQUIRED', 'ACCOUNT_CHANGED', 'BINDING_INVALID', 'IDENTITY_MISMATCH'].includes(err && err.code);
+      this.setData({
+        error: (err && err.message) || '数据读取失败，请稍后重试',
+        requiresBinding,
+        ...(requiresBinding ? { bound: false, scenes: [], groups: [] } : {})
+      });
+    } finally {
+      if (this._loadReq === req) this.setData({ loading: false });
+    }
+  },
+
+  async switchDate(nextDate) {
+    if (!dateUtil.isDateLabel(nextDate) || nextDate > this.data.today || nextDate === this.data.date) return;
+    this.clearFlushTimer();
+    const prevDate = this.data.date;
+    const owner = this._owner;
+    if (owner && this.ownerCurrent(owner) && instantSceneApi.getPendingDay(owner, prevDate)) {
+      instantSceneApi.flushDate(owner, prevDate);
+    }
+    this.setData({ date: nextDate, showHiddenItems: false, editTarget: null, error: '' });
+    this.updateDateDisplay(nextDate, this.data.today);
+    await this.loadDay(nextDate);
+  },
+
+  prevDay() {
+    this.switchDate(dateUtil.addBusinessDays(this.data.date, -1));
+  },
+
+  nextDay() {
+    if (!this.data.canGoNext) return;
+    this.switchDate(dateUtil.addBusinessDays(this.data.date, 1));
+  },
+
+  onPickDate(event) {
+    this.switchDate(event.detail.value);
+  },
+
+  openSettings() {
+    wx.navigateTo({ url: '/pages/instantSceneSettings/instantSceneSettings' });
+  },
+
+  openOldFormFallback() {
+    wx.switchTab({ url: '/pages/practices/practices' });
+  },
+
+  goBind() {
+    wx.switchTab({ url: '/pages/me/me' });
+  },
+
+  onBindingChange() {
+    this.loadDay(this.data.date, { force: true });
+  },
+
+  toggleHiddenItems() {
+    this.setData({ showHiddenItems: !this.data.showHiddenItems });
+  },
+
+  toggleReflection() {
+    this.setData({ showReflection: !this.data.showReflection });
+  },
+
+  clearFlushTimer() {
+    if (this._flushTimer) {
+      clearTimeout(this._flushTimer);
+      this._flushTimer = null;
+    }
+  },
+
+  scheduleFlush() {
+    this.clearFlushTimer();
+    this._flushTimer = setTimeout(() => {
+      this._flushTimer = null;
+      this.flushNow();
+    }, FLUSH_DEBOUNCE_MS);
+  },
+
+  async flushNow() {
+    const owner = this._owner;
+    if (!owner || !this.ownerCurrent(owner)) return;
+    const pendingDates = instantSceneApi.getPendingDates(owner);
+    if (!pendingDates.length) return;
+    const currentDate = this.data.date;
+    if (this._visible) this.setData({ syncStatus: 'saving', syncText: '保存中…' });
+
+    for (const d of pendingDates) {
+      if (!this.ownerCurrent(owner)) return;
+      const result = await instantSceneApi.flushDate(owner, d);
+      if (!this.ownerCurrent(owner)) return;
+      if (d === currentDate && this._visible) {
+        if (result.synced) {
+          if (result.day) this.applyDaySnapshot(result.day);
+          this.setData({ syncStatus: 'synced', syncText: '已保存' });
+        } else if (result.stale) {
+          this.scheduleFlush();
+        } else if (result.conflict) {
+          if (result.day) this.applyDaySnapshot(result.day);
+          this.setData({ syncStatus: 'synced', syncText: '已同步最新' });
+          wx.showToast({ title: result.message || '已在其他设备更新，已刷新', icon: 'none', duration: 2800 });
+        } else {
+          this.setData({ syncStatus: 'error', syncText: '待同步 · 重试' });
+        }
+      }
+    }
+  },
+
+  retrySync() {
+    this.flushNow();
+  },
+
+  commitLocalChange(nextRawDay, change) {
+    const owner = this._owner;
+    if (!owner || !this.ownerCurrent(owner)) {
+      this.loadDay(this.data.date, { force: true });
+      return false;
+    }
+    const previous = this._rawDay;
+    try {
+      instantSceneApi.stageDayChange(owner, this.data.date, recalcDay(nextRawDay), change);
+      this.applyDaySnapshot(nextRawDay);
+      this.setData({ syncStatus: 'pending', syncText: '保存中…' });
+      this.scheduleFlush();
+      return true;
+    } catch (err) {
+      if (previous) this.applyDaySnapshot(previous);
+      wx.showToast({ title: (err && err.message) || '本机保存失败，请重试', icon: 'none' });
+      return false;
+    }
+  },
+
+  applySceneCount(sceneKey, nextLit) {
+    const raw = this._rawDay;
+    if (!raw) return false;
+    const target = (raw.scenes || []).find(s => s.sceneKey === sceneKey);
+    if (!target) return false;
+    const nextScenes = raw.scenes.map(s => (s.sceneKey === sceneKey ? { ...s, litCells: nextLit } : s));
+    return this.commitLocalChange({ ...raw, scenes: nextScenes }, { updatesByKey: { [sceneKey]: nextLit } });
+  },
+
+  incrementScene(event) {
+    if (!this.data.bound || !this._rawDay || this.data.editTarget) return;
+    const sceneKey = event.currentTarget.dataset.key;
+    const scene = (this._rawDay.scenes || []).find(s => s.sceneKey === sceneKey);
+    if (!scene) return;
+    const current = Number(scene.litCells) || 0;
+    const cap = Number(scene.maxCells) || 10;
+    if (current >= cap) {
+      wx.showToast({
+        title: `已达上限 ${cap} 次，可在「场景设置」调整`,
+        icon: 'none',
+        duration: 2000
+      });
+      return;
+    }
+    if (this.applySceneCount(sceneKey, current + 1) && typeof wx.vibrateShort === 'function') {
+      try { wx.vibrateShort({ type: 'light' }); } catch (_) {}
+    }
+  },
+
+  decrementScene(event) {
+    if (!this.data.bound || !this._rawDay || this.data.editTarget) return;
+    const sceneKey = event.currentTarget.dataset.key;
+    const scene = (this._rawDay.scenes || []).find(s => s.sceneKey === sceneKey);
+    if (!scene) return;
+    const current = Number(scene.litCells) || 0;
+    if (current <= 0) return;
+    if (this.applySceneCount(sceneKey, current - 1) && typeof wx.vibrateShort === 'function') {
+      try { wx.vibrateShort({ type: 'light' }); } catch (_) {}
+    }
+  },
+
+  openSceneEditor(event) {
+    if (!this.data.bound || !this._rawDay) return;
+    const sceneKey = event.currentTarget.dataset.key;
+    const scene = (this._rawDay.scenes || []).find(s => s.sceneKey === sceneKey);
+    if (!scene) return;
+    this.setData({
+      editTarget: decorateDayScene(scene),
+      editValue: String(scene.litCells || 0),
+      editError: ''
+    });
+  },
+
+  closeSceneEditor() {
+    this.setData({ editTarget: null, editError: '' });
+  },
+
+  noop() {},
+
+  onEditValueInput(event) {
+    this.setData({ editValue: event.detail.value, editError: '' });
+  },
+
+  stepEditValue(event) {
+    const target = this.data.editTarget;
+    if (!target) return;
+    const delta = Number(event.currentTarget.dataset.delta);
+    const current = Number(this.data.editValue) || 0;
+    const allowedMax = delta > 0 ? Math.max(target.maxCells, target.litCells) : target.effectiveMaxCells;
+    const next = Math.max(0, Math.min(delta > 0 && current >= target.maxCells ? target.maxCells : allowedMax, current + delta));
+    if (delta > 0 && current >= target.maxCells && next === current) {
+      this.setData({ editError: `当前上限为 ${target.maxCells} 次，可在「场景设置」中调高` });
+      return;
+    }
+    this.setData({ editValue: String(next), editError: '' });
+  },
+
+  saveSceneEditor() {
+    const target = this.data.editTarget;
+    if (!target) return;
+    const text = String(this.data.editValue || '').trim();
+    const num = Number(text);
+    if (!/^(0|[1-9]\d*)$/.test(text) || !Number.isSafeInteger(num) || num < 0) {
+      this.setData({ editError: '请输入非负整数' });
+      return;
+    }
+    if (num > target.maxCells && num > target.litCells) {
+      this.setData({ editError: `当前上限为 ${target.maxCells} 次，如需更多请前往「场景设置」调高` });
+      return;
+    }
+    if (this.applySceneCount(target.sceneKey, num)) {
+      this.setData({ editTarget: null, editError: '' });
+    }
+  },
+
+  clearSingleScene() {
+    const target = this.data.editTarget;
+    if (!target) return;
+    if (this.applySceneCount(target.sceneKey, 0)) {
+      this.setData({ editTarget: null, editError: '' });
+    }
+  },
+
+  onReflectionInput(event) {
+    const raw = this._rawDay;
+    if (!raw) return;
+    const text = event.detail.value;
+    if (text.length > 5000) return;
+    this.commitLocalChange({ ...raw, reflection: text }, { reflection: text });
+  },
+
+  confirmClearDay() {
+    if (!this.data.bound || !this._rawDay) return;
+    if (!this.data.totalLitCells) {
+      wx.showToast({ title: '当天还没有点亮的记录', icon: 'none' });
+      return;
+    }
+    const hiddenTip = this.data.hiddenRecordedCount > 0
+      ? `（含已隐藏或已删除场景的 ${this.data.hiddenRecordedCount} 次）`
+      : '';
+    wx.showModal({
+      title: '清空当天记录',
+      content: `确定清空 ${this.data.dateLabel} 的全部 ${this.data.totalLitCells} 次场景觉察${hiddenTip}吗？`,
+      confirmColor: '#b46f5e',
+      confirmText: '清空',
+      success: (res) => {
+        if (!res.confirm || !this._rawDay) return;
+        const cleared = {
+          ...this._rawDay,
+          scenes: (this._rawDay.scenes || []).map(s => ({ ...s, litCells: 0 })),
+          hiddenRecordedItems: []
+        };
+        this.commitLocalChange(cleared, { clearAll: true });
+      }
+    });
+  }
+});

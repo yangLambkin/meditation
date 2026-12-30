@@ -112,7 +112,7 @@ function createPage({ feed, summary, customList, customRequest, flush, enabled =
     'practiceConfig.js': { practicesEnabled: enabled } };
   function loadUtil(name) {
     if (modules[name]) return modules[name];
-    assert.ok(['practiceDay.js', 'dateUtil.js', 'practiceApi.js', 'customPracticeApi.js', 'customPracticeHistory.js', 'practiceEntry.js'].includes(name), name);
+    assert.ok(['practiceDay.js', 'dateUtil.js', 'practiceApi.js', 'customPracticeApi.js', 'customPracticeHistory.js', 'practiceEntry.js', 'instantSceneApi.js', 'instantSceneCatalog.js'].includes(name), name);
     const util = { exports: {} };
     const utilPath = path.join(__dirname, '../../miniprogram/utils', name);
     vm.runInNewContext(fs.readFileSync(utilPath, 'utf8'), {
@@ -127,6 +127,8 @@ function createPage({ feed, summary, customList, customRequest, flush, enabled =
   Object.assign(loadUtil('practiceApi.js'), api);
   const customApi = loadUtil('customPracticeApi.js');
   loadUtil('customPracticeHistory.js');
+  loadUtil('instantSceneCatalog.js');
+  loadUtil('instantSceneApi.js');
   loadUtil('practiceEntry.js');
   if (queueFactory) {
     queue = queueFactory({ wx, api, auth: modules['practiceAuth.js'], config: modules['practiceConfig.js'], Clock });

@@ -18,6 +18,9 @@ function createApp({
       if (name === './utils/practiceMirror.js') return {
         resume: (...args) => { calls.practices.push(args); return resumePractices(...args); }
       };
+      if (name === './utils/instantSceneApi.js') return {
+        flushOutbox: async () => ({ syncedDates: [], failedDates: [], conflictDates: [] })
+      };
       assert.equal(name, './utils/checkin.js');
       return {
         syncWithCloud: (...args) => { calls.reads.push(args); return read(...args); },

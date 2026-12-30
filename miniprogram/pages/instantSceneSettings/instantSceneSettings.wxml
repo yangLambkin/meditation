@@ -1,0 +1,120 @@
+<view class="settings-page">
+  <view wx:if="{{!bound && !loading}}" class="settings-card empty-row">
+    <text>绑定学号后即可管理即刻觉察场景。</text>
+    <button class="link" bindtap="goBind">前往「我」</button>
+  </view>
+
+  <block wx:elif="{{editing}}">
+    <text class="section-title editor-title">{{editMode === 'create' ? '新建觉察场景' : (editIsCustom ? '编辑自定义场景' : '调整电量格上限')}}</text>
+    <view class="settings-card definition-form">
+      <view wx:if="{{editIsCustom}}" class="field">
+        <text class="label">场景名称</text>
+        <input class="field-control text-input" value="{{editName}}" maxlength="12" placeholder="如：喝茶、开车、等电梯" bindinput="onEditName" disabled="{{busy}}" />
+        <text class="caption field-hint">1 至 12 字，不可与现有场景重名。</text>
+      </view>
+      <view wx:else class="field">
+        <text class="label">场景名称</text>
+        <view class="readonly-name"><text>{{editName}}</text><text class="caption">预设场景名称固定，可隐藏或调整格数</text></view>
+      </view>
+
+      <view wx:if="{{editIsCustom}}" class="field">
+        <text class="label">选择图标</text>
+        <view class="icon-grid">
+          <button wx:for="{{iconOptions}}" wx:key="key" class="icon-choice {{editIconKey === item.key ? 'selected' : ''}}" data-key="{{item.key}}" bindtap="onSelectIcon" disabled="{{busy}}" aria-label="{{item.label}}">
+            <image class="icon-choice-img" src="{{item.src}}" mode="aspectFit" />
+            <text class="icon-choice-label">{{item.label}}</text>
+          </button>
+        </view>
+      </view>
+
+      <view class="field">
+        <text class="label">每日电量格上限（1–{{maxAllowedCells}} 次）</text>
+        <view class="stepper-row">
+          <button class="stepper-btn" data-delta="-1" bindtap="stepMaxCells" disabled="{{busy}}">－</button>
+          <input class="stepper-input" type="number" maxlength="2" value="{{editMaxCells}}" bindinput="onEditMaxCells" disabled="{{busy}}" />
+          <button class="stepper-btn" data-delta="1" bindtap="stepMaxCells" disabled="{{busy}}">＋</button>
+        </view>
+        <view class="preset-chips">
+          <button wx:for="{{cellPresets}}" wx:key="*this" class="chip {{editMaxCells == item ? 'selected' : ''}}" data-value="{{item}}" bindtap="pickCellPreset" disabled="{{busy}}">{{item}} 格</button>
+        </view>
+        <text class="caption field-hint">1 格 = 1 次。调小后历史某天已记录的次数不会被截断。</text>
+      </view>
+
+      <text wx:if="{{editError}}" class="form-error" aria-role="alert">{{editError}}</text>
+
+      <view class="form-actions">
+        <button class="secondary-button" bindtap="closeEditor" disabled="{{busy}}">取消</button>
+        <button class="primary-button" bindtap="saveEditor" loading="{{busy}}" disabled="{{busy}}">保存</button>
+      </view>
+
+      <view wx:if="{{editMode === 'edit' && editIsCustom}}" class="delete-zone">
+        <button class="delete-scene-btn" bindtap="confirmDelete" disabled="{{busy}}">删除此自定义场景</button>
+      </view>
+    </view>
+  </block>
+
+  <block wx:elif="{{sorting}}">
+    <view class="section-heading">
+      <text class="section-title">调整场景顺序</text>
+      <button class="link" bindtap="cancelSorting" disabled="{{busy}}">取消</button>
+      <button class="create-button" bindtap="saveSorting" loading="{{busy}}" disabled="{{busy}}">完成</button>
+    </view>
+    <text class="sort-tip">点击按钮调整上下位置；隐藏的场景也会保留相对顺序。</text>
+    <view class="settings-card">
+      <view class="sort-row" wx:for="{{sortDraft}}" wx:key="sceneKey">
+        <image class="scene-row-icon" src="{{item.iconSrc}}" mode="aspectFit" />
+        <view class="sort-copy">
+          <text class="entry-name">{{item.name}}</text>
+          <text class="caption">{{item.maxCells}} 格{{item.isHidden ? ' · 已隐藏' : ''}}</text>
+        </view>
+        <view class="sort-actions">
+          <button class="sort-btn" data-index="{{index}}" data-dir="top" bindtap="moveSortItem" disabled="{{index === 0 || busy}}">置顶</button>
+          <button class="sort-btn" data-index="{{index}}" data-dir="up" bindtap="moveSortItem" disabled="{{index === 0 || busy}}" aria-label="上移">↑</button>
+          <button class="sort-btn" data-index="{{index}}" data-dir="down" bindtap="moveSortItem" disabled="{{index === sortDraft.length - 1 || busy}}" aria-label="下移">↓</button>
+        </view>
+      </view>
+    </view>
+    <button class="reset-order-btn" bindtap="previewResetOrder" disabled="{{busy}}">恢复默认高频顺序</button>
+  </block>
+
+  <block wx:else>
+    <view class="section-heading">
+      <text class="section-title">全部场景</text>
+      <text wx:if="{{totalCount}}" class="settings-count">已显示 {{visibleCount}} / {{totalCount}}</text>
+      <button wx:if="{{hiddenCount}}" class="link" bindtap="restoreAllVisible" disabled="{{busy}}">全部显示</button>
+      <button wx:if="{{totalCount}}" class="link" bindtap="startSorting" disabled="{{busy}}">排序</button>
+      <button class="create-button" bindtap="openCreate" disabled="{{busy}}">
+        <view class="add-icon" aria-hidden="true"></view>新建
+      </button>
+    </view>
+
+    <view wx:if="{{error}}" class="notice" aria-role="alert">
+      <text>{{error}}</text>
+      <button class="link" bindtap="loadScenes">重试</button>
+    </view>
+
+    <view wx:if="{{loading && !scenes.length}}" class="settings-card empty-row">
+      <text>正在读取场景配置…</text>
+    </view>
+    <view wx:elif="{{scenes.length}}" class="settings-card">
+      <view class="practice-row" wx:for="{{scenes}}" wx:key="sceneKey">
+        <view class="entry-row">
+          <image class="scene-row-icon" src="{{item.iconSrc}}" mode="aspectFit" />
+          <view class="entry-copy">
+            <view class="name-line">
+              <text class="entry-name">{{item.name}}</text>
+              <text wx:if="{{item.isCustom}}" class="custom-tag">自定义</text>
+            </view>
+            <text class="caption">{{item.maxCells}} 格 · {{item.categoryLabel}}</text>
+          </view>
+          <button class="link row-edit" data-key="{{item.sceneKey}}" bindtap="openEdit" disabled="{{busy}}">编辑</button>
+          <switch color="#b29764" checked="{{item.visible}}" disabled="{{busy}}" data-key="{{item.sceneKey}}" bindchange="onToggleVisible" aria-label="{{'显示' + item.name}}" />
+        </view>
+      </view>
+    </view>
+
+    <text class="settings-hint">关闭开关后，该场景将从打卡页隐藏，但历史记录仍保留在「明细与统计」中。1 格 = 1 次，预设和自定义场景均支持调整格数与排序。</text>
+    <text class="settings-footnote">配置随账号同步至云端，换设备自动保留</text>
+  </block>
+</view>
+<student-binding-reminder verify="{{requiresBinding}}" bind:bindingchange="onBindingChange" />

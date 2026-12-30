@@ -53,6 +53,7 @@ function createPage({ openid = 'oz-owner', hiddenTypes, recordsVisible, custom }
     vm.runInNewContext(fs.readFileSync(pagePath, 'utf8'), {
       require(name) {
         if (name === './customPractices.js') return management.exports;
+        if (name === '../../utils/practiceConfig.js') return { practicesEnabled: true, instantSceneEnabled: true };
         assert.equal(name, '../../utils/practicePreferences.js');
         return preferences;
       },
@@ -101,7 +102,7 @@ test('My Practices uses one row layout with passive names and no standalone hist
   assert.match(markup, /bindchange="onEntryChange"/);
   assert.match(markup, /bindchange="onVisibilityChange"/);
   assert.doesNotMatch(markup, /<navigator|bindtap="openPractice"|entry-chevron/);
-  assert.doesNotMatch(markup.split('<template name="practice-row">')[1].split('class="row-actions"')[0], /bindtap|catchtap/);
+  assert.doesNotMatch(markup.split('<template name="practice-row">')[1].split('class="row-actions"')[0].replace(/<button[^>]*bindtap="openInstantSceneSettings"[^>]*>设置<\/button>/, ''), /bindtap|catchtap/);
   const root = path.resolve(path.dirname(pagePath), '../..');
   const app = JSON.parse(fs.readFileSync(path.join(root, 'app.json')));
   assert.ok(app.pages.includes('pages/practiceSettings/practiceSettings'));

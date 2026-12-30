@@ -57,6 +57,7 @@ function harness() {
     Page(value) { settingsDefinition = value; },
     require(name) {
       if (name === './customPractices.js') return { data: {}, showCustomPractices() {} };
+      if (name === '../../utils/practiceConfig.js') return { practicesEnabled: true, instantSceneEnabled: true };
       assert.equal(name, '../../utils/practicePreferences.js');
       return preferences;
     }

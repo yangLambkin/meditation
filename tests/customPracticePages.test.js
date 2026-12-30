@@ -53,7 +53,8 @@ function create(overrides = {}) {
   const preferences = load('utils/practicePreferences.js');
   const custom = load('pages/practiceSettings/customPractices.js', { '../../utils/customPracticeApi.js': api });
   load('pages/practiceSettings/practiceSettings.js', {
-    '../../utils/practicePreferences.js': preferences, './customPractices.js': custom
+    '../../utils/practicePreferences.js': preferences, './customPractices.js': custom,
+    '../../utils/practiceConfig.js': { practicesEnabled: true, instantSceneEnabled: true }
   });
   page.data = structuredClone(page.data);
   page.setData = values => Object.assign(page.data, values);

@@ -4,11 +4,23 @@
     <view class="dialog-header"><text class="dialog-title dialog-heading">{{detail.typeName}}</text><button size="mini" class="close-button {{deleting || formBusy ? 'close-button-disabled' : ''}}" hover-class="close-button-hover" bindtap="closeDetail" disabled="{{deleting || formBusy}}" aria-label="关闭功课详情"><view class="close-icon" aria-hidden="true"></view></button></view>
     <view class="detail-scroll"><view class="dialog-body">
       <view class="detail-amount"><text>{{detail.quantity}}</text><text class="detail-unit">{{detail.unit}}</text></view>
-      <text class="detail-date">{{detail.recordDate}} · {{detail.clockTimeLabel}}（北京时间）</text>
+      <text class="detail-date">{{detail.isInstantScene ? detail.recordDate + ' · 全天场景（北京时间）' : detail.recordDate + ' · ' + detail.clockTimeLabel + '（北京时间）'}}</text>
+      <view wx:if="{{detail.isInstantScene && detail.sceneSummary && detail.sceneSummary.items.length}}" class="detail-section">
+        <text class="label">场景明细（{{detail.sceneSummary.activeSceneCount}} 个场景）</text>
+        <view class="instant-detail-list">
+          <view class="instant-detail-row" wx:for="{{detail.sceneSummary.items}}" wx:key="sceneKey">
+            <text class="instant-detail-name">{{item.name}}{{item.isDeleted ? '（已删除）' : item.isHidden ? '（已隐藏）' : ''}}</text>
+            <text class="instant-detail-val">{{item.litCells}} / {{item.maxCells}} 次</text>
+          </view>
+        </view>
+      </view>
       <view wx:if="{{detail.content}}" class="detail-section"><text class="label">{{detail.contentLabel}}</text><text class="detail-text" selectable="{{true}}">{{detail.content}}</text></view>
       <view wx:if="{{detail.showReflection}}" class="detail-section"><text class="label">感悟</text><text class="detail-text {{!detail.reflection ? 'muted' : ''}}" selectable="{{true}}">{{detail.reflection || '这次练习没有填写感悟'}}</text></view>
     </view></view>
-    <view class="dialog-footer" wx:if="{{detail.type === 'sitting' && (detail.canEdit || detail.canDelete)}}">
+    <view class="dialog-footer" wx:if="{{detail.isInstantScene}}">
+      <button class="primary-button full-button" bindtap="editDetailScene">编辑当天场景</button>
+    </view>
+    <view class="dialog-footer" wx:elif="{{detail.type === 'sitting' && (detail.canEdit || detail.canDelete)}}">
       <button wx:if="{{detail.canEdit}}" class="secondary-button" bindtap="editDetail" disabled="{{deleting || formBusy}}" loading="{{formBusy}}">编辑功课</button>
       <button wx:if="{{detail.canDelete}}" class="danger-button" bindtap="deleteDetail" disabled="{{deleting || formBusy}}" loading="{{deleting}}">删除记录</button>
     </view>

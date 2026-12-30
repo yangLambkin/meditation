@@ -20,6 +20,7 @@ button::after { border: none; }
 .section-heading .section-title + button { margin-left: auto; }
 button.link, button.create-button { flex: none; width: auto; margin: 0; font-size: 26rpx; font-weight: 500; }
 button.link { padding: 0 12rpx; color: #8b6e3b; background: transparent; line-height: 76rpx; }
+button.instant-setting-link { font-size: 25rpx; line-height: 60rpx; padding: 0 8rpx; color: #9c8050; }
 button.link[disabled] { background: transparent; color: #a7afbb; }
 button.create-button { display: flex; align-items: center; gap: 10rpx; padding: 0 24rpx; border-radius: 16rpx; line-height: 68rpx; color: #fff; background: #b29764; }
 button.create-button[disabled] { background: #cbbda3; color: #fff; }

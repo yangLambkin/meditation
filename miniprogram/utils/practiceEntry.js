@@ -1,5 +1,6 @@
 const preferences = require('./practicePreferences.js');
 const custom = require('./customPracticeApi.js');
+const instantSceneApi = require('./instantSceneApi.js');
 const RECORD_ENTRY_KEY = 'practiceRecordEntry';
 
 function openSettings() {
@@ -18,6 +19,10 @@ function customEntryVisible(owner, practiceId) {
 
 function switchToRecords({ type, practiceId }, owner) {
   if (practiceId && !customEntryVisible(owner, practiceId)) return;
+  if (!practiceId && type === 'instant' && instantSceneApi.enabled()) {
+    wx.navigateTo({ url: '/pages/instantAwareness/instantAwareness' });
+    return;
+  }
   const request = practiceId ? { owner, practiceId } : type;
   const fail = () => {
     try { wx.removeStorageSync(RECORD_ENTRY_KEY); } catch (_) {}

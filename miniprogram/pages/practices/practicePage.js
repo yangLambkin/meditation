@@ -5,6 +5,8 @@ const practiceConfig = require('../../utils/practiceConfig.js');
 const practiceEntry = require('../../utils/practiceEntry.js');
 const customPracticeApi = require('../../utils/customPracticeApi.js');
 const customHistory = require('../../utils/customPracticeHistory.js');
+const instantSceneApi = require('../../utils/instantSceneApi.js');
+const instantSceneCatalog = require('../../utils/instantSceneCatalog.js');
 const practicePreferences = require('../../utils/practicePreferences.js');
 const practiceDay = require('../../utils/practiceDay.js');
 const practiceSitting = require('../../utils/practiceSitting.js');
@@ -87,23 +89,50 @@ function recordPreview(record) {
   const characters = Array.from(text);
   return characters.slice(0, RECORD_PREVIEW_LENGTH).join('') + (characters.length > RECORD_PREVIEW_LENGTH ? '…' : '');
 }
+function formatInstantScenePreview(summary) {
+  if (!summary || !Array.isArray(summary.items) || !summary.items.length) return '';
+  const head = summary.items.slice(0, 4).map(item => `${item.name} ${item.litCells}`).join('、');
+  const suffix = summary.items.length > 4 ? '…' : '';
+  return `${summary.activeSceneCount || summary.items.length} 个场景：${head}${suffix}`;
+}
 function decorate(record) {
   const meta = TYPE_MAP[record.type] || TYPE_MAP.sitting;
   const source = record.source;
+  const isInstantScene = record.type === 'instant' && source === 'instant_scene';
   const mirrored = !!(record.sourceRecordId || source === 'meditation' || source && (source.system === 'meditation' || source.sourceSystem === 'meditation'));
   // 镜像的 API 权限只允许读取；这里通过来源 ID 管理原静坐，再由原流程同步。
   const canManageSitting = record.type === 'sitting' && !!practiceSitting.sourceId(record);
   const occurredAt = typeof record.occurredAt === 'string' ? record.occurredAt.replace('T', ' ') : '';
   const displayDate = practiceDay.getRecordDisplayDate(record);
-  const clockTimeLabel = occurredAt ? occurredAt.slice(11, 16) : '未记录时间';
-  const isNextDay = occurredAt.slice(0, 10) > displayDate && clockTimeLabel < '02:00';
-  return { ...record, displayDate,
+  const clockTimeLabel = isInstantScene ? '全天场景' : (occurredAt ? occurredAt.slice(11, 16) : '未记录时间');
+  const isNextDay = !isInstantScene && occurredAt.slice(0, 10) > displayDate && clockTimeLabel < '02:00';
+  return { ...record, displayDate, isInstantScene,
     key: `${record.type}:${record.id}`, typeName: meta.name, unit: meta.unit,
     quantity: quantity(record), clockTimeLabel,
-    timeLabel: isNextDay ? `次日${Number(clockTimeLabel.slice(0, 2))}${clockTimeLabel.slice(2)}` : clockTimeLabel,
-    occurredAt, mirrored, canEdit: canManageSitting || record.type !== 'sitting' && record.canEdit !== false,
-    canDelete: canManageSitting || record.type !== 'sitting' && record.canDelete !== false,
-    preview: recordPreview(record) };
+    timeLabel: isInstantScene ? '全天场景' : (isNextDay ? `次日${Number(clockTimeLabel.slice(0, 2))}${clockTimeLabel.slice(2)}` : clockTimeLabel),
+    occurredAt, mirrored,
+    canEdit: !isInstantScene && (canManageSitting || record.type !== 'sitting' && record.canEdit !== false),
+    canDelete: !isInstantScene && (canManageSitting || record.type !== 'sitting' && record.canDelete !== false),
+    preview: isInstantScene ? formatInstantScenePreview(record.sceneSummary) : recordPreview(record) };
+}
+function buildInstantRanking(byScene, sortBy) {
+  const list = Array.isArray(byScene) ? byScene : [];
+  const active = list.filter(item => Number(item.totalCount) > 0).map(item => ({
+    ...item,
+    iconSrc: instantSceneCatalog.iconPath(item.iconKey)
+  }));
+  active.sort((a, b) => sortBy === 'days'
+    ? (b.activeDays - a.activeDays || b.totalCount - a.totalCount)
+    : (b.totalCount - a.totalCount || b.activeDays - a.activeDays));
+  const max = Math.max(0, ...active.map(item => sortBy === 'days' ? item.activeDays : item.totalCount));
+  const ranked = active.map(item => {
+    const metric = sortBy === 'days' ? item.activeDays : item.totalCount;
+    return { ...item, percent: metric > 0 && max > 0 ? Math.max(4, Math.round(metric / max * 100)) : 0 };
+  });
+  const zeroScenes = list
+    .filter(item => Number(item.totalCount) === 0 && !item.isHidden && !item.isDeleted)
+    .map(item => ({ ...item, iconSrc: instantSceneCatalog.iconPath(item.iconKey) }));
+  return { ranked, zeroScenes };
 }
 function groupsFor(records) {
   const byDate = new Map();
@@ -226,6 +255,10 @@ module.exports = function createPracticePage(screen = 'home') { return {
     allTimeRecordCount: 0, allTimePracticeDays: 0,
     statsPeriod: 'month', year: '', periodLabel: '', periodCards: [], periodRecordCount: 0, periodPracticeDays: 0, yearMonths: [],
     cumulativePracticeCount: 0, calendarDayCount: false, customFeedError: '', customSummaryError: '',
+    instantMode: false, instantSceneFilter: '', instantSceneFilterIndex: 0,
+    instantSceneFilterOptions: [{ sceneKey: '', name: '全部场景' }],
+    instantDayCards: [], instantLegacyRecords: [], instantDaysTotal: 0, instantDaysPage: 1, instantDaysHasMore: false,
+    instantStats: null, instantRankSort: 'count', instantRanking: [], instantZeroScenes: [], showInstantZero: false,
     dayStatsDate: '', dayStatsLoading: false, dayStatsCards: [], dayStatsRecordCount: 0,
     dayStatsPracticeCount: 0, dayStatsError: '', dayStatsFailure: null, dayCustomError: '',
     pending: [], pendingCount: 0, retrying: false, showPending: false, pendingActionId: '',
@@ -311,7 +344,11 @@ module.exports = function createPracticePage(screen = 'home') { return {
       await this.refresh();
     } finally { wx.stopPullDownRefresh(); }
   },
-  onReachBottom() { if (screen === 'history' && this.data.view === 'detail') this.loadMore(); },
+  onReachBottom() {
+    if (screen !== 'history' || this.data.view !== 'detail') return;
+    if (this.data.instantMode) return this.loadMoreInstantDays();
+    this.loadMore();
+  },
   onShareAppMessage() {
     return { title: SHARE_TITLE, path: '/pages/practices/practices?from=share', imageUrl: SHARE_IMAGE };
   },
@@ -319,6 +356,9 @@ module.exports = function createPracticePage(screen = 'home') { return {
     return { title: SHARE_TITLE, query: 'from=share', imageUrl: TIMELINE_SHARE_IMAGE };
   },
 
+  isInstantSceneMode() {
+    return screen === 'history' && this.data.type === 'instant' && instantSceneApi.enabled();
+  },
   async refresh({ reuseHistory = false } = {}) {
     this.closeDayStats();
     if (!this.data.enabled || this._visible === false) return;
@@ -330,6 +370,7 @@ module.exports = function createPracticePage(screen = 'home') { return {
     const generation = this._generation = (this._generation || 0) + 1;
     const account = ownerKey();
     const owner = practiceAuth.getOwner();
+    const instantMode = this.isInstantSceneMode();
     // Only a new page or a local filter change may reuse a recent read.
     // Pull-to-refresh, writes, returning to the page and retries fetch anew.
     const fresh = !!previous && !(reuseHistory && sameView);
@@ -339,12 +380,180 @@ module.exports = function createPracticePage(screen = 'home') { return {
     this._history = { owner, cache, definitions: snapshot?.definitions, deferYear, fresh,
       current: () => generation === this._generation && account === ownerKey() };
     const loadDetails = this.data.view === 'detail' || this.data.statsPeriod === 'month';
-    this.setData({ loading: loadDetails, loadingMore: false, error: '', summaryError: '', feedFailure: null, summaryFailure: null,
+    this.setData({ instantMode, loading: loadDetails, loadingMore: false, error: '', summaryError: '', feedFailure: null, summaryFailure: null,
       ...(deferYear ? { summary: null, summaryLoading: false } : {}),
       customFeedError: '', customSummaryError: '', ...(this.data.detail?.practiceId ? { detail: null } : {}),
-      records: [], groups: [], nextCursor: '', loaded: false });
+      records: [], groups: [], nextCursor: '', loaded: false,
+      ...(!instantMode ? { instantSceneFilter: '', instantSceneFilterIndex: 0, instantDayCards: [], instantLegacyRecords: [], instantStats: null, instantRanking: [], instantZeroScenes: [] } : {}) });
     this.refreshPending();
+    if (instantMode) {
+      await Promise.all([loadDetails && this.loadInstantDays(generation, 1), !deferYear && this.loadInstantStats(generation)]);
+      return;
+    }
     await Promise.all([loadDetails && this.loadFeed(generation), !deferYear && this.loadSummary(generation)]);
+  },
+  async loadInstantFilterOptions(owner, current) {
+    try {
+      const data = await instantSceneApi.listScenes(owner, { includeDeleted: true });
+      if (!current()) return;
+      const list = Array.isArray(data && data.scenes) ? data.scenes : [];
+      const options = [{ sceneKey: '', name: '全部场景' }].concat(list.map(item => ({
+        sceneKey: item.sceneKey,
+        name: item.name + (item.isDeleted ? '（已删除）' : item.isHidden ? '（已隐藏）' : '')
+      })));
+      const idx = Math.max(0, options.findIndex(item => item.sceneKey === this.data.instantSceneFilter));
+      this.setData({ instantSceneFilterOptions: options, instantSceneFilterIndex: idx });
+    } catch (_) {}
+  },
+  async loadInstantDays(generation, page = 1) {
+    const history = this._history;
+    if (!history || !history.current()) return;
+    const owner = history.owner;
+    if (!owner) {
+      this.handleHistoryBindingFailure({ code: 'AUTH_REQUIRED' });
+      return;
+    }
+    const { month, selectedDate, instantSceneFilter } = this.data;
+    if (page === 1) this.loadInstantFilterOptions(owner, history.current);
+    try {
+      const data = await instantSceneApi.listDays(owner, {
+        month,
+        ...(selectedDate ? { date: selectedDate } : {}),
+        ...(instantSceneFilter ? { sceneKey: instantSceneFilter } : {}),
+        page,
+        pageSize: HISTORY_PAGE_SIZE
+      });
+      if (!history.current()) return;
+      const incoming = (data.days || []).map(day => ({
+        ...day,
+        items: (day.items || []).map(item => ({ ...item, iconSrc: instantSceneCatalog.iconPath(item.iconKey) }))
+      }));
+      const mergedDays = page === 1 ? incoming : this.data.instantDayCards.concat(incoming);
+      const legacy = (data.legacyRecords || []).map(row => decorate({ ...row, type: 'instant', source: 'manual' }));
+      if (page === 1) {
+        history.byKey = new Map();
+        for (const row of legacy) history.byKey.set(row.key, row);
+      }
+      const total = Number(data.total || 0);
+      this.setData({
+        instantDayCards: mergedDays,
+        ...(page === 1 ? { instantLegacyRecords: legacy } : {}),
+        instantDaysTotal: total,
+        instantDaysPage: page,
+        instantDaysHasMore: mergedDays.length < total,
+        loaded: true,
+        error: '',
+        feedFailure: null
+      });
+    } catch (error) {
+      if (history.current() && !this.handleHistoryBindingFailure(error)) {
+        this.setData({
+          ...(page === 1 ? { instantDayCards: [], instantLegacyRecords: [], instantDaysTotal: 0, instantDaysHasMore: false } : {}),
+          error: message(error, '场景明细读取失败，请重试'),
+          feedFailure: readFailure(error, '场景明细暂时无法读取，请稍后重试。'),
+          loaded: true
+        });
+      }
+    } finally {
+      if (history.current()) this.setData({ loading: false, loadingMore: false });
+    }
+  },
+  loadMoreInstantDays() {
+    if (!this.data.instantMode || !this.data.instantDaysHasMore || this.data.loading || this.data.loadingMore || this.data.error) return;
+    if (!this._history?.current()) return this.refresh();
+    this.setData({ loadingMore: true });
+    return this.loadInstantDays(this._generation, this.data.instantDaysPage + 1);
+  },
+  async loadInstantStats(generation) {
+    const history = this._history;
+    if (!history || !history.current()) return;
+    const owner = history.owner;
+    if (!owner) {
+      this.handleHistoryBindingFailure({ code: 'AUTH_REQUIRED' });
+      return;
+    }
+    const { statsPeriod, month, year, instantSceneFilter, instantRankSort } = this.data;
+    this.setData({ summaryLoading: true });
+    try {
+      const data = await instantSceneApi.getStats(owner, {
+        period: statsPeriod,
+        ...(statsPeriod === 'month' ? { month } : {}),
+        ...(statsPeriod === 'year' ? { year } : {}),
+        ...(instantSceneFilter ? { sceneKey: instantSceneFilter } : {})
+      });
+      if (!history.current()) return;
+      const dailyShape = (data.daily || []).map(day => ({
+        date: day.date,
+        recordCount: day.recordCount,
+        totals: [{ type: 'instant', recordCount: day.recordCount, totalValue: day.value, unit: '次' }]
+      }));
+      const { ranked, zeroScenes } = buildInstantRanking(data.byScene, instantRankSort);
+      this._instantByScene = data.byScene || [];
+      this.setData({
+        summary: true,
+        instantStats: {
+          totalCount: Number(data.totalCount || 0),
+          sceneTotalCount: Number(data.sceneTotalCount || 0),
+          legacyTotalCount: Number(data.legacyTotalCount || 0),
+          practiceDays: Number(data.practiceDays || 0),
+          activeSceneCount: Number(data.activeSceneCount || 0)
+        },
+        instantRanking: ranked,
+        instantZeroScenes: zeroScenes,
+        periodLabel: statsPeriod === 'allTime' ? '全部已上传记录' : statsPeriod === 'year' ? `${year}年` : monthLabel(month),
+        overviewUnit: '次',
+        selectedMonthUnit: '次',
+        yearMonths: statsPeriod === 'year' ? makeYearMonths(year, dailyShape, 'instant') : [],
+        calendar: statsPeriod === 'month' ? makeCalendar(month, dailyShape, 'instant', this.data.selectedDate) : [],
+        ...(statsPeriod === 'month' ? makeTrend(month, dailyShape, 'instant') : { trend: [], trendMax: 0, trendWidth: 0 }),
+        summaryError: '',
+        summaryFailure: null
+      });
+    } catch (error) {
+      if (history.current() && !this.handleHistoryBindingFailure(error)) {
+        this.setData({
+          summaryError: message(error, '场景统计读取失败，请重试'),
+          summaryFailure: readFailure(error, '场景统计暂时无法读取，请稍后重试。')
+        });
+      }
+    } finally {
+      if (history.current()) this.setData({ summaryLoading: false });
+    }
+  },
+  onInstantSceneFilterChange(event) {
+    const idx = Number(event.detail.value);
+    const option = this.data.instantSceneFilterOptions[idx];
+    if (!option || option.sceneKey === this.data.instantSceneFilter) return;
+    this.setData({ instantSceneFilterIndex: idx, instantSceneFilter: option.sceneKey, selectedDate: '' });
+    return this.refresh({ reuseHistory: true });
+  },
+  selectInstantRankScene(event) {
+    const sceneKey = event.currentTarget.dataset.key;
+    if (!sceneKey) return;
+    const next = this.data.instantSceneFilter === sceneKey ? '' : sceneKey;
+    const idx = Math.max(0, this.data.instantSceneFilterOptions.findIndex(item => item.sceneKey === next));
+    this.setData({ instantSceneFilter: next, instantSceneFilterIndex: idx, selectedDate: '' });
+    return this.refresh({ reuseHistory: true });
+  },
+  changeInstantRankSort(event) {
+    const sortBy = event.currentTarget.dataset.sort === 'days' ? 'days' : 'count';
+    if (sortBy === this.data.instantRankSort) return;
+    const { ranked, zeroScenes } = buildInstantRanking(this._instantByScene, sortBy);
+    this.setData({ instantRankSort: sortBy, instantRanking: ranked, instantZeroScenes: zeroScenes });
+  },
+  toggleInstantZero() {
+    this.setData({ showInstantZero: !this.data.showInstantZero });
+  },
+  openInstantSceneDay(event) {
+    const date = event.currentTarget.dataset.date || this.data.displayToday;
+    wx.navigateTo({ url: `/pages/instantAwareness/instantAwareness?date=${encodeURIComponent(date)}` });
+  },
+  editDetailScene() {
+    const detail = this.data.detail;
+    if (!detail || !detail.isInstantScene) return;
+    const date = detail.recordDate;
+    this.setData({ detail: null });
+    wx.navigateTo({ url: `/pages/instantAwareness/instantAwareness?date=${encodeURIComponent(date)}` });
   },
   async readHistoryCustom(period, range) {
     const history = this._history;
@@ -409,7 +618,7 @@ module.exports = function createPracticePage(screen = 'home') { return {
     return true;
   },
   systemMutationVersion() {
-    return `${practiceQueue.getConfirmationVersion?.() || 0}:${practiceApi.getMutationVersion?.() || 0}`;
+    return `${practiceQueue.getConfirmationVersion?.() || 0}:${practiceApi.getMutationVersion?.() || 0}:${instantSceneApi.getMutationVersion?.() || 0}`;
   },
   async refreshHome({ force = true, forceSystem = false, forceCustom = false, customIds = null } = {}) {
     if (!this.data.enabled || this._visible === false) return;
@@ -925,6 +1134,10 @@ module.exports = function createPracticePage(screen = 'home') { return {
       return;
     }
     if (type === 'sitting') return this.openSittingForm();
+    if (type === 'instant' && instantSceneApi.enabled()) {
+      wx.navigateTo({ url: `/pages/instantAwareness/instantAwareness?date=${encodeURIComponent(this.data.displayToday)}` });
+      return;
+    }
     this.openForm(type);
   },
   openRecords(event) {
@@ -1220,11 +1433,11 @@ module.exports = function createPracticePage(screen = 'home') { return {
     }
     if (needsSummary) {
       history.deferYear = false;
-      return this.loadSummary(this._generation);
+      return this.data.instantMode ? this.loadInstantStats(this._generation) : this.loadSummary(this._generation);
     }
     if (needsFeed) {
       this.setData({ loading: true });
-      return this.loadFeed(this._generation);
+      return this.data.instantMode ? this.loadInstantDays(this._generation, 1) : this.loadFeed(this._generation);
     }
   },
   openDayStats(event) {
@@ -1398,6 +1611,10 @@ module.exports = function createPracticePage(screen = 'home') { return {
       return wx.showToast({ title: '请先完成当前记录', icon: 'none' });
     }
     if (typeof requested === 'string') {
+      if (requested === 'instant' && instantSceneApi.enabled()) {
+        wx.navigateTo({ url: `/pages/instantAwareness/instantAwareness?date=${encodeURIComponent(this.data.displayToday)}` });
+        return;
+      }
       if (TYPE_MAP[requested] && requested !== 'all' && requested !== 'sitting') this.openForm(requested);
       return;
     }
@@ -1416,6 +1633,10 @@ module.exports = function createPracticePage(screen = 'home') { return {
     practiceEntry.choosePractice(this, (choice, owner) => {
       if (choice.practiceId) return practiceEntry.openCustomRecord(this, owner, choice);
       if (choice.type === 'sitting') return this.openSittingForm();
+      if (choice.type === 'instant' && instantSceneApi.enabled()) {
+        wx.navigateTo({ url: `/pages/instantAwareness/instantAwareness?date=${encodeURIComponent(this.data.displayToday)}` });
+        return;
+      }
       this.openForm(choice.type);
     });
   },
@@ -1719,6 +1940,10 @@ module.exports = function createPracticePage(screen = 'home') { return {
   findRecord(key) {
     if (screen === 'home') return this._homeRecordsByKey.get(key);
     if (this._history?.byKey && !this._history.current()) return;
+    if (this.data.instantMode) {
+      const legacy = (this.data.instantLegacyRecords || []).find(item => item.key === key);
+      return legacy && { ...this._history?.byKey?.get(key), ...legacy };
+    }
     const preview = this.data.records.find(item => item.key === key);
     return preview && { ...this._history?.byKey?.get(key), ...preview };
   },
@@ -1739,6 +1964,15 @@ module.exports = function createPracticePage(screen = 'home') { return {
     const key = event.currentTarget.dataset.key;
     const record = this.findRecord(key);
     if (!record) return;
+    if (record.isInstantScene) {
+      wx.showActionSheet({
+        itemList: ['编辑当天场景'],
+        success: () => {
+          wx.navigateTo({ url: `/pages/instantAwareness/instantAwareness?date=${encodeURIComponent(record.recordDate)}` });
+        }
+      });
+      return;
+    }
     const actions = [];
     if (record.canEdit) actions.push({ text: '编辑功课', type: 'edit' });
     if (record.canDelete) actions.push({ text: '删除记录', type: 'delete' });

@@ -41,6 +41,15 @@
         <picker wx:if="{{view === 'detail' || statsPeriod === 'month'}}" mode="date" fields="month" value="{{month}}" end="{{displayToday}}" bindchange="onMonthChange" aria-label="筛选月份"><view class="filter-pill"><text>{{monthLabel}}</text><view class="filter-chevron" aria-hidden="true"></view></view></picker>
         <picker wx:elif="{{statsPeriod === 'year'}}" mode="date" fields="year" value="{{year + '-01-01'}}" end="{{displayToday}}" bindchange="onYearChange" aria-label="筛选年份"><view class="filter-pill"><text>{{year}}年</text><view class="filter-chevron" aria-hidden="true"></view></view></picker>
       </view>
+      <view wx:if="{{instantMode}}" class="instant-filter-row">
+        <picker class="instant-scene-picker" range="{{instantSceneFilterOptions}}" range-key="name" value="{{instantSceneFilterIndex}}" bindchange="onInstantSceneFilterChange" aria-label="筛选即刻觉察场景">
+          <view class="filter-pill instant-scene-pill {{instantSceneFilter ? 'type-filter-active' : ''}}">
+            <text>场景：{{instantSceneFilterOptions[instantSceneFilterIndex].name}}</text>
+            <view class="filter-chevron" aria-hidden="true"></view>
+          </view>
+        </picker>
+        <button wx:if="{{instantSceneFilter}}" size="mini" class="inline-button instant-clear-scene" data-key="{{instantSceneFilter}}" bindtap="selectInstantRankScene">全部场景</button>
+      </view>
     </view>
 
     <view wx:if="{{view === 'detail'}}">
@@ -49,6 +58,49 @@
         <text class="selected-date">{{selectedDate}}</text>
         <button size="mini" class="inline-button" bindtap="clearDate">查看整月</button>
       </view>
+      <block wx:if="{{instantMode}}">
+        <view wx:if="{{loading}}" class="empty-state">正在读取即刻觉察场景…</view>
+        <template wx:elif="{{error}}" is="read-failure" data="{{failure: feedFailure, scope: 'feed'}}" />
+        <view wx:elif="{{loaded && !instantDayCards.length && !instantLegacyRecords.length}}" class="empty-state">
+          <text class="empty-symbol">○</text>
+          <text>这{{selectedDate ? '一天' : '个月'}}还没有即刻觉察记录</text>
+          <button size="mini" class="outline-button state-button" data-date="{{selectedDate || displayToday}}" bindtap="openInstantSceneDay">去点亮场景</button>
+        </view>
+        <block wx:else>
+          <view class="instant-day-card" wx:for="{{instantDayCards}}" wx:key="date" data-date="{{item.date}}" bindtap="openInstantSceneDay" hover-class="card-hover" aria-role="button">
+            <view class="instant-day-head">
+              <view class="instant-day-meta">
+                <text class="instant-day-date">{{item.date}}</text>
+                <text class="caption">{{item.activeSceneCount}} 个场景</text>
+              </view>
+              <view class="instant-day-right">
+                <text class="instant-day-total">{{item.totalLitCells}}</text>
+                <text class="instant-day-unit">次</text>
+                <text class="instant-day-edit">编辑 ›</text>
+              </view>
+            </view>
+            <view class="instant-capsules">
+              <view class="instant-capsule {{scene.isDeleted ? 'instant-capsule-muted' : ''}}" wx:for="{{item.items}}" wx:for-item="scene" wx:key="sceneKey">
+                <image class="instant-capsule-icon" src="{{scene.iconSrc}}" mode="aspectFit" />
+                <text class="instant-capsule-name">{{scene.name}}</text>
+                <text class="instant-capsule-count">{{scene.litCells}}</text>
+              </view>
+            </view>
+            <text wx:if="{{item.reflection}}" class="instant-day-reflection">{{item.reflection}}</text>
+          </view>
+          <view wx:if="{{instantLegacyRecords.length}}" class="instant-legacy-block">
+            <text class="instant-legacy-title">旧版手填记录（未分配到场景）</text>
+            <view class="practice-record-list">
+              <template is="practice-record-card" wx:for="{{instantLegacyRecords}}" wx:for-item="record" wx:key="key" data="{{record: record}}" />
+            </view>
+          </view>
+          <view class="list-footer">
+            <button wx:if="{{instantDaysHasMore}}" class="inline-button" bindtap="loadMoreInstantDays" loading="{{loadingMore}}" disabled="{{loadingMore}}">加载更多</button>
+            <text wx:else class="caption">已显示当前筛选下全部记录</text>
+          </view>
+        </block>
+      </block>
+      <block wx:else>
       <view wx:if="{{loading}}" class="empty-state">正在读取功课…</view>
       <template wx:elif="{{error}}" is="read-failure" data="{{failure: feedFailure, scope: 'feed'}}" />
       <view wx:elif="{{loaded && !records.length && !customFeedError}}" class="empty-state"><text class="empty-symbol">○</text><text>这{{selectedDate ? '一天' : '个月'}}还没有已上传的功课</text><text class="caption">每一份练习，都值得记录</text></view>
@@ -63,6 +115,7 @@
         </view>
       </view>
       <view wx:if="{{records.length}}" class="list-footer"><button wx:if="{{nextCursor}}" class="inline-button" bindtap="loadMore" loading="{{loadingMore}}" disabled="{{loadingMore}}">加载更多</button><text wx:elif="{{!customFeedError}}" class="caption">已显示当前筛选下全部记录</text></view>
+      </block>
     </view>
 
     <view wx:if="{{view === 'stats'}}">
@@ -70,7 +123,18 @@
       <template wx:elif="{{summaryError}}" is="read-failure" data="{{failure: summaryFailure, scope: 'summary'}}" />
       <block wx:elif="{{summary}}">
         <view wx:if="{{customSummaryError}}" class="home-stats-error"><text>{{customSummaryError}}</text><button class="inline-button" bindtap="refresh">重试</button></view>
-        <view class="stats-card period-summary">
+        <view wx:if="{{instantMode && instantStats}}" class="stats-card period-summary">
+          <view class="period-heading"><text class="card-title">{{periodLabel}}</text><text class="caption">{{instantSceneFilterOptions[instantSceneFilterIndex].name}}</text></view>
+          <view class="headline-stats instant-headline">
+            <view><text class="stat-number">{{instantStats.totalCount}}</text><text class="caption">总次数 · 次</text></view>
+            <view><text class="stat-number">{{instantStats.practiceDays}}</text><text class="caption">觉察天数 · 天</text></view>
+            <view><text class="stat-number">{{instantStats.activeSceneCount}}</text><text class="caption">覆盖场景 · 个</text></view>
+          </view>
+          <text wx:if="{{instantStats.legacyTotalCount > 0}}" class="stats-note">含场景打卡 {{instantStats.sceneTotalCount}} 次、旧版手填 {{instantStats.legacyTotalCount}} 次。</text>
+          <text wx:elif="{{instantSceneFilter}}" class="stats-note">仅统计「{{instantSceneFilterOptions[instantSceneFilterIndex].name}}」场景打卡；旧版未分场景记录请在全部场景查看。</text>
+          <text wx:else class="stats-note">1 格 = 1 次，按北京时间 02:00 分日统计。</text>
+        </view>
+        <view wx:else class="stats-card period-summary">
           <view class="period-heading"><text class="card-title">{{periodLabel}}</text><text class="caption">{{typeOptions[typeIndex].name}}</text></view>
           <view class="headline-stats">
             <view><text class="stat-number">{{periodRecordCount}}</text><text class="caption">总记录数 · 条</text></view>
@@ -125,6 +189,49 @@
           <text class="stats-note">左右滑动查看整月，点选柱形查看当日明细。无记录日期记为 0。</text>
         </view>
         <text wx:if="{{type === 'all' || type === 'sitting'}}" class="stats-note stats-history-note">静坐历史尚未全部导入；这里的累计不代表原静坐完整历史。勋章仍按原静坐记录统计。</text>
+
+        <view wx:if="{{instantMode}}" class="stats-card instant-rank-card">
+          <view class="card-heading">
+            <text class="card-title">场景分布排行</text>
+            <view class="rank-sort-tabs">
+              <button size="mini" class="rank-sort-btn {{instantRankSort === 'count' ? 'selected' : ''}}" data-sort="count" bindtap="changeInstantRankSort">按次数</button>
+              <button size="mini" class="rank-sort-btn {{instantRankSort === 'days' ? 'selected' : ''}}" data-sort="days" bindtap="changeInstantRankSort">按天数</button>
+            </view>
+          </view>
+          <view wx:if="{{!instantRanking.length}}" class="empty-rank-tip">当前周期还没有场景打卡记录</view>
+          <view wx:else class="rank-list">
+            <view
+              class="rank-row {{instantSceneFilter === item.sceneKey ? 'rank-row-selected' : ''}}"
+              wx:for="{{instantRanking}}"
+              wx:key="sceneKey"
+              data-key="{{item.sceneKey}}"
+              bindtap="selectInstantRankScene"
+              hover-class="card-hover"
+              aria-role="button"
+            >
+              <image class="rank-icon" src="{{item.iconSrc}}" mode="aspectFit" />
+              <view class="rank-copy">
+                <view class="rank-name-line">
+                  <text class="rank-name">{{item.name}}</text>
+                  <text wx:if="{{item.isDeleted}}" class="rank-tag">已删除</text>
+                  <text wx:elif="{{item.isHidden}}" class="rank-tag">已隐藏</text>
+                </view>
+                <view class="rank-track"><view class="rank-bar" style="width: {{item.percent}}%;"></view></view>
+              </view>
+              <text class="rank-value">{{item.totalCount}} 次 · {{item.activeDays}} 天</text>
+            </view>
+          </view>
+          <view wx:if="{{instantZeroScenes.length}}" class="rank-zero-wrap">
+            <view class="rank-zero-head" bindtap="toggleInstantZero">
+              <text>当前周期尚未觉察的场景（{{instantZeroScenes.length}} 个）</text>
+              <text class="rank-zero-toggle">{{showInstantZero ? '收起' : '展开'}}</text>
+            </view>
+            <view wx:if="{{showInstantZero}}" class="rank-zero-chips">
+              <text class="rank-zero-chip" wx:for="{{instantZeroScenes}}" wx:key="sceneKey">{{item.name}}</text>
+            </view>
+          </view>
+          <text class="stats-note">点击任意场景可筛选并联动月历、趋势和明细；再次点击取消筛选。</text>
+        </view>
       </block>
     </view>
   </block>
