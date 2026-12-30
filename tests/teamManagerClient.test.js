@@ -976,3 +976,12 @@ test('adding or editing secondary homework changes the creation operation while 
   assert.notEqual(app.calls[1].data.operationKey, app.calls[2].data.operationKey);
   assert.equal(app.calls[2].data.practices[1].dailyGoalMinutes, 3);
 });
+
+test('team page always shows create team button and empty-state prompts without hidden taps', () => {
+  const wxml = fs.readFileSync(path.join(__dirname, '../miniprogram/pages/team/team.wxml'), 'utf8');
+  assert.doesNotMatch(pageSource, /showCreateTeam|onHeroTap|_heroTapCount/);
+  assert.doesNotMatch(wxml, /showCreateTeam|onHeroTap/);
+  assert.match(wxml, /<button class="create-button" size="mini" bindtap="createNewTeam" aria-label="创建团队">创建团队<\/button>/);
+  assert.match(wxml, /<button class="primary-button" bindtap="createNewTeam">创建第一个团队<\/button>/);
+  assert.match(wxml, /创建一个团队，邀请伙伴加入。/);
+});
