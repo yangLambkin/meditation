@@ -14,16 +14,16 @@
   <block wx:else>
     <!-- 日期切换栏 -->
     <view class="date-bar">
-      <button class="date-arrow" bindtap="prevDay" aria-label="前一天">‹</button>
-      <picker mode="date" value="{{date}}" end="{{today}}" bindchange="onPickDate" aria-label="选择日期">
+      <button class="date-arrow" bindtap="prevDay" hover-class="date-arrow-hover" aria-label="前一天"><view class="chevron chevron-left" aria-hidden="true"></view></button>
+      <picker class="date-picker" mode="date" value="{{date}}" end="{{today}}" bindchange="onPickDate" aria-label="选择日期">
         <view class="date-picker-trigger">
           <text class="date-main">{{dateLabel}}</text>
           <text class="date-week">{{dateWeek}}</text>
           <text wx:if="{{dateTag}}" class="date-tag">{{dateTag}}</text>
-          <text class="date-caret">⌄</text>
+          <view class="date-caret-icon" aria-hidden="true"></view>
         </view>
       </picker>
-      <button class="date-arrow {{!canGoNext ? 'date-arrow-disabled' : ''}}" bindtap="nextDay" disabled="{{!canGoNext}}" aria-label="后一天">›</button>
+      <button class="date-arrow {{!canGoNext ? 'date-arrow-disabled' : ''}}" bindtap="nextDay" disabled="{{!canGoNext}}" hover-class="date-arrow-hover" aria-label="后一天"><view class="chevron chevron-right" aria-hidden="true"></view></button>
     </view>
     <text class="boundary-tip">北京时间 02:00 切换新的一天 · 点击卡片 +1 次，长按可精准修改</text>
 
@@ -38,12 +38,12 @@
           <text class="total-sub">已觉察 {{activeSceneCount}} 个场景</text>
         </view>
         <view class="summary-actions">
-          <button class="pill-btn" bindtap="openSettings">场景设置</button>
-          <button class="pill-btn pill-clear" bindtap="confirmClearDay" disabled="{{!totalLitCells}}">清空</button>
+          <button size="mini" class="section-records-entry" bindtap="openSettings" hover-class="section-records-entry-hover"><text>场景设置</text><view class="section-records-arrow" aria-hidden="true"></view></button>
+          <button size="mini" class="pill-clear" bindtap="confirmClearDay" disabled="{{!totalLitCells}}">清空</button>
         </view>
       </view>
       <view class="progress-track">
-        <view class="progress-fill" style="width: {{visibleCapacity > 0 ? (totalLitCells * 100 / visibleCapacity > 100 ? 100 : totalLitCells * 100 / visibleCapacity) : 0}}%;"></view>
+        <view class="progress-fill" style="width: {{progressPercent}}%;"></view>
       </view>
       <view wx:if="{{syncStatus !== 'idle'}}" class="sync-row">
         <button wx:if="{{syncStatus === 'error'}}" class="sync-retry" bindtap="retrySync">{{syncText}}</button>
@@ -110,7 +110,7 @@
                   data-key="{{item.sceneKey}}"
                   catchtap="decrementScene"
                   aria-label="{{item.name + '减1次'}}"
-                >－</button>
+                ><view class="minus-icon" aria-hidden="true"></view></button>
               </view>
             </view>
             <text class="scene-name">{{item.name}}</text>
@@ -147,24 +147,26 @@
     </view>
   </block>
 
-  <!-- 长按精准修订弹窗 -->
+  <!-- 长按精准修订弹窗（复用现有 practiceForm 样式） -->
   <view wx:if="{{editTarget}}" class="modal">
     <view class="modal-mask" bindtap="closeSceneEditor" catchtouchmove="noop"></view>
     <view class="dialog" catchtap="noop" aria-role="dialog" aria-label="修改场景次数">
       <view class="dialog-header">
-        <view class="dialog-title-wrap">
+        <view class="dialog-heading dialog-title-wrap">
           <image class="dialog-icon" src="{{editTarget.iconSrc}}" mode="aspectFit" />
           <text class="dialog-title">{{editTarget.name}}</text>
         </view>
-        <button class="dialog-close" bindtap="closeSceneEditor">关闭</button>
+        <button size="mini" class="close-button" hover-class="close-button-hover" bindtap="closeSceneEditor" aria-label="关闭"><view class="close-icon" aria-hidden="true"></view></button>
       </view>
-      <text class="dialog-sub">当前上限 {{editTarget.maxCells}} 次（如需修改上限或隐藏，请前往「场景设置」）</text>
-      <view class="edit-stepper">
-        <button class="edit-step-btn" data-delta="-1" bindtap="stepEditValue">－</button>
-        <input class="edit-step-input" type="number" maxlength="2" value="{{editValue}}" bindinput="onEditValueInput" />
-        <button class="edit-step-btn" data-delta="1" bindtap="stepEditValue">＋</button>
+      <view class="dialog-body">
+        <text class="caption">当前上限 {{editTarget.maxCells}} 次（如需修改上限或隐藏，请前往「场景设置」）</text>
+        <view class="edit-stepper">
+          <button class="edit-step-btn" data-delta="-1" bindtap="stepEditValue" aria-label="减1次">－</button>
+          <input class="edit-step-input" type="number" maxlength="2" value="{{editValue}}" bindinput="onEditValueInput" />
+          <button class="edit-step-btn" data-delta="1" bindtap="stepEditValue" aria-label="加1次">＋</button>
+        </view>
+        <text wx:if="{{editError}}" class="form-error" aria-role="alert">{{editError}}</text>
       </view>
-      <text wx:if="{{editError}}" class="edit-error">{{editError}}</text>
       <view class="dialog-footer">
         <button class="secondary-button" bindtap="clearSingleScene">清零</button>
         <button class="primary-button" bindtap="saveSceneEditor">确定</button>

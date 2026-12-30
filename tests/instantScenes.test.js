@@ -219,6 +219,15 @@ test('instantAwareness increments by 1, caps without resetting, supports minus/e
   assert.equal(page.data.activeSceneCount, 0);
 });
 
+test('instantSceneCatalog defaults match differentiated capacities totaling 63', () => {
+  setupWx();
+  const cat = require(path.join(ROOT, 'utils/instantSceneCatalog.js'));
+  assert.equal(cat.PRESET_SCENES.length, 16);
+  assert.equal(cat.PRESET_SCENES.reduce((sum, s) => sum + s.maxCells, 0), 63);
+  assert.equal(cat.PRESET_SCENES.find(s => s.sceneKey === 'streak_24h').maxCells, 1);
+  assert.equal(cat.PRESET_SCENES.find(s => s.sceneKey === 'work').maxCells, 8);
+});
+
 test('instantSceneSettings supports sorting actions and resetting default order', async () => {
   let lastOrderPayload = null;
   const baseScenes = [

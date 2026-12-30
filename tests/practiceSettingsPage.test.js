@@ -102,7 +102,7 @@ test('My Practices uses one row layout with passive names and no standalone hist
   assert.match(markup, /bindchange="onEntryChange"/);
   assert.match(markup, /bindchange="onVisibilityChange"/);
   assert.doesNotMatch(markup, /<navigator|bindtap="openPractice"|entry-chevron/);
-  assert.doesNotMatch(markup.split('<template name="practice-row">')[1].split('class="row-actions"')[0].replace(/<button[^>]*bindtap="openInstantSceneSettings"[^>]*>设置<\/button>/, ''), /bindtap|catchtap/);
+  assert.doesNotMatch(markup.split('<template name="practice-row">')[1].split('class="row-actions"')[0].replace(/<button[^>]*bindtap="openInstantSceneSettings"[^>]*>.*?<\/button>/, ''), /bindtap|catchtap/);
   const root = path.resolve(path.dirname(pagePath), '../..');
   const app = JSON.parse(fs.readFileSync(path.join(root, 'app.json')));
   assert.ok(app.pages.includes('pages/practiceSettings/practiceSettings'));

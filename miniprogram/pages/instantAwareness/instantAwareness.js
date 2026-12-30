@@ -110,7 +110,8 @@ Page({
     dateTag: '',
     canGoNext: false,
     totalLitCells: 0,
-    visibleCapacity: 160,
+    visibleCapacity: 63,
+    progressPercent: 0,
     activeSceneCount: 0,
     hiddenRecordedCount: 0,
     hiddenRecordedItems: [],
@@ -147,6 +148,13 @@ Page({
     const date = this.data.date > today ? today : (this.data.date || today);
     this.setData({ today, date });
     this.updateDateDisplay(date, today);
+    if (this._stopPracticeDayWatch) this._stopPracticeDayWatch();
+    this._stopPracticeDayWatch = practiceDay.watchPracticeDate(() => {
+      if (!this._visible) return;
+      const nextToday = practiceDay.getPracticeDate();
+      this.setData({ today: nextToday });
+      this.updateDateDisplay(this.data.date, nextToday);
+    });
     this.loadDay(date);
     const owner = practiceAuth.getOwner();
     if (owner && instantSceneApi.getPendingDates(owner).length) {
@@ -156,12 +164,18 @@ Page({
 
   onHide() {
     this._visible = false;
+    if (this._stopPracticeDayWatch) this._stopPracticeDayWatch();
+    this._stopPracticeDayWatch = null;
+    this.commitPendingReflection();
     this.clearFlushTimer();
     this.flushNow();
   },
 
   onUnload() {
     this._visible = false;
+    if (this._stopPracticeDayWatch) this._stopPracticeDayWatch();
+    this._stopPracticeDayWatch = null;
+    this.commitPendingReflection();
     this.clearFlushTimer();
     this.flushNow();
   },
@@ -198,9 +212,13 @@ Page({
       iconSrc: catalog.iconPath(item.iconKey)
     }));
     const pending = this._owner ? instantSceneApi.getPendingDay(this._owner, normalized.date) : null;
+    const progressPercent = normalized.visibleCapacity > 0
+      ? Math.min(100, Math.round(normalized.totalLitCells / normalized.visibleCapacity * 100))
+      : 0;
     this.setData({
       totalLitCells: normalized.totalLitCells,
       visibleCapacity: normalized.visibleCapacity,
+      progressPercent,
       activeSceneCount: normalized.activeSceneCount,
       hiddenRecordedCount: normalized.hiddenRecordedCount,
       hiddenRecordedItems: hiddenItems,
@@ -255,6 +273,7 @@ Page({
 
   async switchDate(nextDate) {
     if (!dateUtil.isDateLabel(nextDate) || nextDate > this.data.today || nextDate === this.data.date) return;
+    this.commitPendingReflection();
     this.clearFlushTimer();
     const prevDate = this.data.date;
     const owner = this._owner;
@@ -352,6 +371,7 @@ Page({
   },
 
   commitLocalChange(nextRawDay, change) {
+    this.commitPendingReflection();
     const owner = this._owner;
     if (!owner || !this.ownerCurrent(owner)) {
       this.loadDay(this.data.date, { force: true });
@@ -474,15 +494,43 @@ Page({
     }
   },
 
+  commitPendingReflection() {
+    if (this._reflectionTimer) {
+      clearTimeout(this._reflectionTimer);
+      this._reflectionTimer = null;
+    }
+    if (!this._pendingReflection || !this._rawDay) return;
+    const pending = this._pendingReflection;
+    this._pendingReflection = null;
+    if (pending.date !== this._rawDay.date) return;
+    const owner = this._owner;
+    if (!owner || !this.ownerCurrent(owner)) return;
+    try {
+      const nextRaw = recalcDay({ ...this._rawDay, reflection: pending.text });
+      this._rawDay = nextRaw;
+      instantSceneApi.stageDayChange(owner, nextRaw.date, nextRaw, { reflection: pending.text });
+    } catch (err) {
+      wx.showToast({ title: (err && err.message) || '感悟保存失败，请重试', icon: 'none' });
+    }
+  },
+
   onReflectionInput(event) {
     const raw = this._rawDay;
     if (!raw) return;
     const text = event.detail.value;
     if (text.length > 5000) return;
-    this.commitLocalChange({ ...raw, reflection: text }, { reflection: text });
+    // Update only the text & status so typing never re-renders all battery cells.
+    this._pendingReflection = { date: raw.date, text };
+    this.setData({ reflection: text, syncStatus: 'pending', syncText: '保存中…' });
+    if (this._reflectionTimer) clearTimeout(this._reflectionTimer);
+    this._reflectionTimer = setTimeout(() => {
+      this.commitPendingReflection();
+      this.scheduleFlush();
+    }, 400);
   },
 
   confirmClearDay() {
+    this.commitPendingReflection();
     if (!this.data.bound || !this._rawDay) return;
     if (!this.data.totalLitCells) {
       wx.showToast({ title: '当天还没有点亮的记录', icon: 'none' });

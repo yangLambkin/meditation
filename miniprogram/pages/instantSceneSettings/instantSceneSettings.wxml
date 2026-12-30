@@ -35,7 +35,7 @@
           <button class="stepper-btn" data-delta="1" bindtap="stepMaxCells" disabled="{{busy}}">＋</button>
         </view>
         <view class="preset-chips">
-          <button wx:for="{{cellPresets}}" wx:key="*this" class="chip {{editMaxCells == item ? 'selected' : ''}}" data-value="{{item}}" bindtap="pickCellPreset" disabled="{{busy}}">{{item}} 格</button>
+          <button wx:for="{{cellPresets}}" wx:key="*this" class="chip {{editMaxCells == item ? 'selected' : ''}}" data-value="{{item}}" bindtap="pickCellPreset" disabled="{{busy}}">{{item}}</button>
         </view>
         <text class="caption field-hint">1 格 = 1 次。调小后历史某天已记录的次数不会被截断。</text>
       </view>
@@ -81,11 +81,13 @@
     <view class="section-heading">
       <text class="section-title">全部场景</text>
       <text wx:if="{{totalCount}}" class="settings-count">已显示 {{visibleCount}} / {{totalCount}}</text>
-      <button wx:if="{{hiddenCount}}" class="link" bindtap="restoreAllVisible" disabled="{{busy}}">全部显示</button>
-      <button wx:if="{{totalCount}}" class="link" bindtap="startSorting" disabled="{{busy}}">排序</button>
       <button class="create-button" bindtap="openCreate" disabled="{{busy}}">
         <view class="add-icon" aria-hidden="true"></view>新建
       </button>
+    </view>
+    <view wx:if="{{totalCount}}" class="sub-toolbar">
+      <button class="link sub-action" bindtap="startSorting" disabled="{{busy}}">调整顺序</button>
+      <button wx:if="{{hiddenCount}}" class="link sub-action" bindtap="restoreAllVisible" disabled="{{busy}}">全部显示</button>
     </view>
 
     <view wx:if="{{error}}" class="notice" aria-role="alert">

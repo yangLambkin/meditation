@@ -71,12 +71,12 @@
             <view class="instant-day-head">
               <view class="instant-day-meta">
                 <text class="instant-day-date">{{item.date}}</text>
-                <text class="caption">{{item.activeSceneCount}} 个场景</text>
+                <text class="caption">{{item.activeSceneCount}} 个场景{{item.legacySummary && item.legacySummary.recordCount > 0 ? ' · 另含旧版 ' + item.legacySummary.totalCount + ' 次' : ''}}</text>
               </view>
               <view class="instant-day-right">
                 <text class="instant-day-total">{{item.totalLitCells}}</text>
                 <text class="instant-day-unit">次</text>
-                <text class="instant-day-edit">编辑 ›</text>
+                <view class="instant-day-edit-wrap"><text class="instant-day-edit">编辑</text><view class="section-records-arrow" aria-hidden="true"></view></view>
               </view>
             </view>
             <view class="instant-capsules">

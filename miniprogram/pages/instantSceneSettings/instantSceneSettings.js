@@ -55,7 +55,7 @@ Page({
     editMaxCells: String(catalog.DEFAULT_MAX_CELLS),
     editError: '',
     iconOptions: iconList(),
-    cellPresets: [5, 10, 15, 20]
+    cellPresets: [1, 3, 5, 10, 15, 20]
   },
 
   onShow() {

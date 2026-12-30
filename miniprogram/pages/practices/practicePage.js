@@ -473,6 +473,7 @@ module.exports = function createPracticePage(screen = 'home') { return {
       return;
     }
     const { statsPeriod, month, year, instantSceneFilter, instantRankSort } = this.data;
+    this.loadInstantFilterOptions(owner, history.current);
     this.setData({ summaryLoading: true });
     try {
       const data = await instantSceneApi.getStats(owner, {

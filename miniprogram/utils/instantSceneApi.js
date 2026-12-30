@@ -10,6 +10,7 @@ const OUTBOX_PREFIX = 'instant_scene_outbox_v1';
 
 let mutationVersion = 0;
 let flushPromise = null;
+const inFlightDates = new Map();
 const revisionMap = new Map();
 const listeners = new Set();
 
@@ -251,15 +252,28 @@ function buildPayload(entry) {
 
 async function flushDate(owner, date) {
   practiceApi.assertOwner(owner);
+  const flightKey = revisionKey(owner, date);
+  if (inFlightDates.has(flightKey)) return inFlightDates.get(flightKey);
   const outbox = readOutbox(owner);
   const entry = outbox.days[date];
   if (!entry) return { synced: true, conflict: false, day: getCachedDay(owner, date) };
 
+  const task = performFlushDate(owner, date, entry);
+  inFlightDates.set(flightKey, task);
+  try {
+    return await task;
+  } finally {
+    if (inFlightDates.get(flightKey) === task) inFlightDates.delete(flightKey);
+  }
+}
+
+async function performFlushDate(owner, date, entry) {
   const sentRevision = entry.localRevision;
   const payload = buildPayload(entry);
   if (!payload.clearAll && (!payload.updates || !payload.updates.length) && payload.reflection === undefined) {
-    delete outbox.days[date];
-    writeOutbox(owner, outbox);
+    const cleanOutbox = readOutbox(owner);
+    delete cleanOutbox.days[date];
+    writeOutbox(owner, cleanOutbox);
     return { synced: true, conflict: false, day: getCachedDay(owner, date) };
   }
 

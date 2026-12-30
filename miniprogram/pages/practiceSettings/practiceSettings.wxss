@@ -20,7 +20,8 @@ button::after { border: none; }
 .section-heading .section-title + button { margin-left: auto; }
 button.link, button.create-button { flex: none; width: auto; margin: 0; font-size: 26rpx; font-weight: 500; }
 button.link { padding: 0 12rpx; color: #8b6e3b; background: transparent; line-height: 76rpx; }
-button.instant-setting-link { font-size: 25rpx; line-height: 60rpx; padding: 0 8rpx; color: #9c8050; }
+button.instant-setting-link { display: inline-flex; align-items: center; gap: 6rpx; font-size: 24rpx; line-height: 52rpx; padding: 0 14rpx; border-radius: 10rpx; background: #f5f1e8; color: #9c8050; }
+.instant-setting-arrow { width: 10rpx; height: 10rpx; box-sizing: border-box; border-top: 2rpx solid currentColor; border-right: 2rpx solid currentColor; transform: rotate(45deg); }
 button.link[disabled] { background: transparent; color: #a7afbb; }
 button.create-button { display: flex; align-items: center; gap: 10rpx; padding: 0 24rpx; border-radius: 16rpx; line-height: 68rpx; color: #fff; background: #b29764; }
 button.create-button[disabled] { background: #cbbda3; color: #fff; }

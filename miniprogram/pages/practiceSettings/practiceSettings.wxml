@@ -3,7 +3,7 @@
     <view class="entry-row">
       <text class="entry-name">{{item.name}}</text>
       <text class="entry-unit">{{item.mode === 'journal' ? '文字记录' : item.unit}}</text>
-      <button wx:if="{{item.type === 'instant' && instantSceneEnabled}}" class="link instant-setting-link" bindtap="openInstantSceneSettings" aria-label="设置即刻觉察场景">设置</button>
+      <button wx:if="{{item.type === 'instant' && instantSceneEnabled}}" class="link instant-setting-link" bindtap="openInstantSceneSettings" aria-label="设置即刻觉察场景"><text>设置</text><view class="instant-setting-arrow" aria-hidden="true"></view></button>
       <text wx:if="{{item.archivedAt}}" class="archive-tag">已归档</text>
       <switch wx:elif="{{item.id}}" color="#b29764" checked="{{item.showInRecords}}" disabled="{{busy}}" data-id="{{item.id}}" bindchange="onVisibilityChange" aria-label="{{'显示' + item.name + '入口'}}" />
       <switch wx:else color="#b29764" checked="{{item.visible}}" data-type="{{item.type}}" bindchange="onEntryChange" aria-label="{{'显示' + item.name + '入口'}}" />
