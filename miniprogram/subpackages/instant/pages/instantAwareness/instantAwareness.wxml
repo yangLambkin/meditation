@@ -129,9 +129,12 @@
 
     <!-- 当日整体感悟 -->
     <view class="reflection-card">
-      <view class="reflection-head" bindtap="toggleReflection">
+      <view class="reflection-head" bindtap="toggleReflection" aria-role="button" aria-expanded="{{showReflection}}">
         <text class="reflection-title">今日感悟</text>
-        <text class="reflection-meta">{{reflection ? reflection.length + ' 字' : '选填'}} {{showReflection ? '⌃' : '⌄'}}</text>
+        <view class="reflection-meta-wrap">
+          <text class="reflection-meta">{{reflection ? reflection.length + ' 字' : '选填'}}</text>
+          <view class="reflection-chevron {{showReflection ? 'reflection-chevron-up' : ''}}" aria-hidden="true"></view>
+        </view>
       </view>
       <block wx:if="{{showReflection}}">
         <textarea
@@ -141,7 +144,17 @@
           placeholder="记录今天在各个场景里醒来的体会……"
           bindinput="onReflectionInput"
         />
-        <text class="reflection-count">{{reflection.length}} / 5000</text>
+        <view class="reflection-footer">
+          <text class="reflection-count">{{reflection.length}} / 5000</text>
+          <button
+            size="mini"
+            class="reflection-save-btn {{reflectionDirty ? 'reflection-save-btn-dirty' : ''}}"
+            hover-class="reflection-save-btn-hover"
+            loading="{{reflectionSaving}}"
+            disabled="{{reflectionSaving}}"
+            bindtap="saveReflection"
+          >保存</button>
+        </view>
       </block>
     </view>
   </block>

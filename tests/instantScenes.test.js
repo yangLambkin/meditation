@@ -230,7 +230,10 @@ test('instantAwareness omits clear button, saved label, and Beijing time tip (mo
 
   assert.doesNotMatch(awWxml, /confirmClearDay|pill-clear|>清空</);
   assert.doesNotMatch(awWxml, /北京时间/);
-  assert.doesNotMatch(awJs, /已保存/);
+  assert.doesNotMatch(awWxml, /[⌃⌄]/);
+  assert.match(awWxml, /reflection-chevron/);
+  assert.match(awWxml, /bindtap="saveReflection"/);
+  assert.doesNotMatch(awJs, /syncText:\s*'已保存'/);
   assert.match(stWxml, /北京时间 02:00 切换新的一天/);
 
   const env = setupWx({
@@ -254,6 +257,78 @@ test('instantAwareness omits clear button, saved label, and Beijing time tip (mo
   await page.flushNow();
   assert.equal(page.data.syncStatus, 'idle');
   assert.equal(page.data.syncText, '');
+});
+
+test('instantAwareness saveReflection persists locally before upload and handles failure/clean state', async () => {
+  let requestsSent = 0;
+  let shouldFailRequest = false;
+  const env = setupWx({
+    requests: (opt) => {
+      requestsSent += 1;
+      if (shouldFailRequest) {
+        opt.fail({ errMsg: 'network error' });
+        return;
+      }
+      opt.success({
+        statusCode: 200,
+        header: {},
+        data: { success: true, data: makeDay('2026-12-30', { version: 2, reflection: opt.data.reflection }) }
+      });
+    }
+  });
+  const page = env.loadPage('subpackages/instant/pages/instantAwareness/instantAwareness.js');
+  page._visible = true;
+  page._owner = require(path.join(ROOT, 'utils/practiceAuth.js')).getOwner();
+  page.data.bound = true;
+  page.data.date = '2026-12-30';
+  page.applyDaySnapshot(makeDay('2026-12-30'));
+  page.scheduleFlush = () => {};
+
+  // Clean click skips network call and confirms saved
+  await page.saveReflection();
+  assert.equal(requestsSent, 0);
+  assert.equal(env.toasts.at(-1).title, '已保存');
+
+  // Typing sets dirty, saveReflection commits and uploads immediately
+  page.onReflectionInput({ detail: { value: '今天刷牙时醒来了' } });
+  assert.equal(page.data.reflectionDirty, true);
+  // Active draft is not clobbered by background snapshot update
+  page.applyDaySnapshot(makeDay('2026-12-30', { reflection: '旧内容' }));
+  assert.equal(page.data.reflection, '今天刷牙时醒来了');
+
+  await page.saveReflection();
+  if (page._reflectionTimer) clearTimeout(page._reflectionTimer);
+  assert.equal(requestsSent, 1);
+  assert.equal(page.data.reflectionDirty, false);
+  assert.equal(page.data.reflectionSaving, false);
+  assert.equal(page.data.syncStatus, 'idle');
+  assert.equal(env.toasts.at(-1).title, '已保存');
+
+  // Upload failure reports local persistence honestly without claiming synced
+  shouldFailRequest = true;
+  page.onReflectionInput({ detail: { value: '离线感悟' } });
+  await page.saveReflection();
+  assert.equal(page.data.reflectionDirty, true);
+  assert.equal(page.data.syncStatus, 'error');
+  assert.equal(env.toasts.at(-1).title, '已存本机，稍后重试同步');
+
+  // Local persistence failure refuses to report success or trigger upload
+  let failUploads = 0;
+  const failEnv = setupWx({
+    failStorage: true,
+    requests: () => { failUploads += 1; }
+  });
+  const failPage = failEnv.loadPage('subpackages/instant/pages/instantAwareness/instantAwareness.js');
+  failPage._visible = true;
+  failPage._owner = require(path.join(ROOT, 'utils/practiceAuth.js')).getOwner();
+  failPage.data.bound = true;
+  failPage.data.date = '2026-12-30';
+  failPage.applyDaySnapshot(makeDay('2026-12-30'));
+  failPage.onReflectionInput({ detail: { value: '保存失败内容' } });
+  await failPage.saveReflection();
+  assert.equal(failUploads, 0);
+  assert.equal(failPage.data.reflectionDirty, true);
+  assert.match(failEnv.toasts.at(-1).title, /未能保存到本机|感悟保存失败/);
 });
 
 test('all instant scene SVG icons exist with explicit theme stroke and no currentColor', () => {

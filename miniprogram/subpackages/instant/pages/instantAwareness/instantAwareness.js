@@ -122,6 +122,8 @@ Page({
     legacySummary: { recordCount: 0, totalCount: 0 },
     reflection: '',
     showReflection: false,
+    reflectionDirty: false,
+    reflectionSaving: false,
     syncStatus: 'idle',
     syncText: '',
     editTarget: null,
@@ -212,6 +214,10 @@ Page({
       iconSrc: catalog.iconPath(item.iconKey)
     }));
     const pending = this._owner ? instantSceneApi.getPendingDay(this._owner, normalized.date) : null;
+    const pendingDraft = this._pendingReflection && this._pendingReflection.date === normalized.date
+      ? this._pendingReflection
+      : null;
+    const reflectionDirty = !!(pendingDraft || (pending && pending.reflection !== undefined));
     const progressPercent = normalized.visibleCapacity > 0
       ? Math.min(100, Math.round(normalized.totalLitCells / normalized.visibleCapacity * 100))
       : 0;
@@ -226,7 +232,8 @@ Page({
       scenes: decorated,
       groups: buildGroups(decorated, !!normalized.hasCustomOrder),
       legacySummary: normalized.legacySummary || { recordCount: 0, totalCount: 0 },
-      reflection: normalized.reflection || '',
+      reflection: pendingDraft ? pendingDraft.text : (normalized.reflection || ''),
+      reflectionDirty,
       ...(pending ? { syncStatus: pending.lastError ? 'error' : 'pending', syncText: pending.lastError ? '待同步 · 重试' : '待同步' } : {})
     });
   },
@@ -280,7 +287,14 @@ Page({
     if (owner && this.ownerCurrent(owner) && instantSceneApi.getPendingDay(owner, prevDate)) {
       instantSceneApi.flushDate(owner, prevDate);
     }
-    this.setData({ date: nextDate, showHiddenItems: false, editTarget: null, error: '' });
+    this.setData({
+      date: nextDate,
+      showHiddenItems: false,
+      editTarget: null,
+      reflectionDirty: false,
+      reflectionSaving: false,
+      error: ''
+    });
     this.updateDateDisplay(nextDate, this.data.today);
     await this.loadDay(nextDate);
   },
@@ -499,18 +513,26 @@ Page({
       clearTimeout(this._reflectionTimer);
       this._reflectionTimer = null;
     }
-    if (!this._pendingReflection || !this._rawDay) return;
+    if (!this._pendingReflection || !this._rawDay) return true;
     const pending = this._pendingReflection;
-    this._pendingReflection = null;
-    if (pending.date !== this._rawDay.date) return;
+    if (pending.date !== this._rawDay.date) {
+      this._pendingReflection = null;
+      return true;
+    }
     const owner = this._owner;
-    if (!owner || !this.ownerCurrent(owner)) return;
+    if (!owner || !this.ownerCurrent(owner)) {
+      this._pendingReflection = null;
+      return false;
+    }
     try {
       const nextRaw = recalcDay({ ...this._rawDay, reflection: pending.text });
-      this._rawDay = nextRaw;
       instantSceneApi.stageDayChange(owner, nextRaw.date, nextRaw, { reflection: pending.text });
+      this._rawDay = nextRaw;
+      this._pendingReflection = null;
+      return true;
     } catch (err) {
       wx.showToast({ title: (err && err.message) || '感悟保存失败，请重试', icon: 'none' });
+      return false;
     }
   },
 
@@ -521,11 +543,68 @@ Page({
     if (text.length > 5000) return;
     // Update only the text & status so typing never re-renders all battery cells.
     this._pendingReflection = { date: raw.date, text };
-    this.setData({ reflection: text, syncStatus: 'pending', syncText: '保存中…' });
+    this.setData({
+      reflection: text,
+      reflectionDirty: true,
+      syncStatus: 'pending',
+      syncText: '保存中…'
+    });
     if (this._reflectionTimer) clearTimeout(this._reflectionTimer);
     this._reflectionTimer = setTimeout(() => {
-      this.commitPendingReflection();
-      this.scheduleFlush();
+      if (this.commitPendingReflection()) {
+        this.scheduleFlush();
+      }
     }, 400);
+  },
+
+  async saveReflection() {
+    if (this.data.reflectionSaving || !this.data.bound || !this._rawDay) return;
+    const owner = this._owner;
+    if (!owner || !this.ownerCurrent(owner)) {
+      this.loadDay(this.data.date, { force: true });
+      return;
+    }
+    const targetDate = this.data.date;
+    const hadPendingDraft = !!(this._pendingReflection && this._pendingReflection.date === targetDate);
+    if (!this.commitPendingReflection()) return;
+    const pendingDay = instantSceneApi.getPendingDay(owner, targetDate);
+    if (!hadPendingDraft && !pendingDay) {
+      this.setData({ reflectionDirty: false });
+      wx.showToast({ title: '已保存', icon: 'success', duration: 1500 });
+      return;
+    }
+    this.clearFlushTimer();
+    this.setData({ reflectionSaving: true, syncStatus: 'saving', syncText: '保存中…' });
+    try {
+      let result = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (!this.ownerCurrent(owner) || this.data.date !== targetDate) return;
+        result = await instantSceneApi.flushDate(owner, targetDate);
+        if (!this.ownerCurrent(owner) || this.data.date !== targetDate) return;
+        if (!result.stale) break;
+      }
+      const stillTyping = this._pendingReflection && this._pendingReflection.date === targetDate;
+      if (result && result.synced) {
+        if (result.day) this.applyDaySnapshot(result.day);
+        if (!stillTyping) this.setData({ reflectionDirty: false, syncStatus: 'idle', syncText: '' });
+        if (this._visible) wx.showToast({ title: '已保存', icon: 'success', duration: 1500 });
+      } else if (result && result.conflict) {
+        if (result.day) this.applyDaySnapshot(result.day);
+        this.setData({ syncStatus: 'synced', syncText: '已同步最新' });
+        if (this._visible) {
+          wx.showToast({ title: result.message || '已在其他设备更新，已刷新', icon: 'none', duration: 2800 });
+        }
+      } else if (result && result.stale) {
+        this.setData({ syncStatus: 'pending', syncText: '保存中…' });
+        this.scheduleFlush();
+      } else {
+        this.setData({ syncStatus: 'error', syncText: '待同步 · 重试' });
+        if (this._visible) wx.showToast({ title: '已存本机，稍后重试同步', icon: 'none', duration: 2200 });
+      }
+    } finally {
+      if (this.data.date === targetDate) {
+        this.setData({ reflectionSaving: false });
+      }
+    }
   }
 });

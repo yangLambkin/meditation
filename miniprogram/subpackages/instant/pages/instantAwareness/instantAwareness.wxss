@@ -369,15 +369,37 @@ button.minus-btn {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 16rpx;
+  min-height: 44rpx;
 }
 .reflection-title {
   font-size: 27rpx;
   font-weight: 500;
   color: #354152;
 }
+.reflection-meta-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  flex: none;
+}
 .reflection-meta {
   font-size: 23rpx;
   color: #99a1ae;
+  line-height: 1;
+}
+.reflection-chevron {
+  flex: none;
+  width: 12rpx;
+  height: 12rpx;
+  box-sizing: border-box;
+  border-right: 2.5rpx solid #99a1ae;
+  border-bottom: 2.5rpx solid #99a1ae;
+  transform: translateY(-3rpx) rotate(45deg);
+  transition: transform 0.18s ease;
+}
+.reflection-chevron-up {
+  transform: translateY(3rpx) rotate(-135deg);
 }
 .reflection-input {
   width: 100%;
@@ -392,12 +414,46 @@ button.minus-btn {
   line-height: 1.6;
   color: #354152;
 }
+.reflection-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  margin-top: 14rpx;
+}
 .reflection-count {
-  display: block;
-  margin-top: 8rpx;
-  text-align: right;
-  font-size: 21rpx;
+  font-size: 22rpx;
   color: #a7afbb;
+  font-variant-numeric: tabular-nums;
+}
+button.reflection-save-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: auto;
+  min-width: 112rpx;
+  height: 56rpx;
+  margin: 0;
+  padding: 0 28rpx;
+  border: 1rpx solid #e5d9c2;
+  border-radius: 999rpx;
+  background: #faf7f0;
+  color: #9c8050;
+  font-size: 24rpx;
+  font-weight: 500;
+  line-height: 54rpx;
+}
+button.reflection-save-btn-dirty {
+  border-color: #b29764;
+  background: #b29764;
+  color: #fff;
+}
+button.reflection-save-btn-hover {
+  opacity: 0.85;
+}
+button.reflection-save-btn[disabled] {
+  opacity: 0.65;
 }
 .state-card, .empty-card {
   margin: 20rpx 0;
